@@ -47,6 +47,28 @@ impl Canvas {
         }
     }
 
+    /// Draws with the selected font. Control characters show as spaces.
+    pub fn text(&mut self, value: &str, mut rect: RECT, color: COLORREF, format: DRAW_TEXT_FORMAT) {
+        // One line is shown, so only the start of a long item is worth converting.
+        let mut units: Vec<u16> = value
+            .chars()
+            .take(300)
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .collect::<String>()
+            .encode_utf16()
+            .collect();
+        unsafe {
+            SetTextColor(self.dc, color);
+            DrawTextW(
+                self.dc,
+                units.as_mut_ptr(),
+                units.len() as i32,
+                &mut rect,
+                format | DT_NOPREFIX,
+            );
+        }
+    }
+
     /// Fills a rectangle whose corners have the given radius (0 for square).
     pub fn fill(&mut self, rect: RECT, radius: i32, color: COLORREF) {
         self.blend(rect, color, |coverage| coverage, radius);

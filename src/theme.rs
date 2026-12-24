@@ -18,6 +18,7 @@ pub struct Theme {
     pub border: COLORREF,
     pub ink: COLORREF,
     pub muted: COLORREF,
+    pub warning: COLORREF,
 }
 
 pub static LIGHT: Theme = Theme {
@@ -31,6 +32,7 @@ pub static LIGHT: Theme = Theme {
     border: rgb(212, 212, 216),
     ink: rgb(24, 24, 27),
     muted: rgb(113, 113, 122),
+    warning: rgb(185, 28, 28),
 };
 
 pub static DARK: Theme = Theme {
@@ -44,6 +46,7 @@ pub static DARK: Theme = Theme {
     border: rgb(63, 63, 70),
     ink: rgb(244, 244, 245),
     muted: rgb(161, 161, 170),
+    warning: rgb(248, 113, 113),
 };
 
 /// Light unless Windows says otherwise.

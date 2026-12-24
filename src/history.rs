@@ -35,14 +35,17 @@ impl Item {
 pub enum Tab {
     Recent,
     Pinned,
+    /// Shows no items.
+    Help,
 }
 
 impl Tab {
-    pub fn other(self) -> Tab {
-        match self {
-            Tab::Recent => Tab::Pinned,
-            Tab::Pinned => Tab::Recent,
-        }
+    pub const ALL: [Tab; 3] = [Tab::Recent, Tab::Pinned, Tab::Help];
+
+    /// The tab `step` places to the right, wrapping around.
+    pub fn step(self, step: isize) -> Tab {
+        let here = Tab::ALL.iter().position(|&t| t == self).unwrap_or(0);
+        Tab::ALL[(here as isize + step).rem_euclid(Tab::ALL.len() as isize) as usize]
     }
 }
 
@@ -83,6 +86,9 @@ impl History {
 
     /// Indices of the items shown on a tab, in display order.
     pub fn indices(&self, tab: Tab) -> Vec<usize> {
+        if tab == Tab::Help {
+            return Vec::new();
+        }
         let pinned = tab == Tab::Pinned;
         (0..self.items.len())
             .filter(|&i| self.items[i].pinned == pinned)
@@ -196,6 +202,15 @@ mod tests {
         assert_eq!(history.indices(Tab::Recent).len(), MAX_RECENT);
         let dropped = history.add_text("last".into()).unwrap();
         assert_eq!(dropped[0].image, Some(image(2)));
+    }
+
+    #[test]
+    fn tabs_wrap_and_help_has_no_items() {
+        assert_eq!(Tab::Recent.step(-1), Tab::Help);
+        assert_eq!(Tab::Help.step(1), Tab::Recent);
+        let mut history = History::default();
+        history.add_text("a".into());
+        assert!(history.indices(Tab::Help).is_empty());
     }
 
     #[test]

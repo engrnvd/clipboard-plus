@@ -1,7 +1,9 @@
 //! A plain Win32 window drawn with GDI, to keep memory low.
 
 use crate::canvas::Canvas;
+use crate::help::{self, Button};
 use crate::history::{History, Item, Tab};
+use crate::hotkey::Hotkey;
 use crate::picture::{self, Bitmap, Store};
 use crate::theme::{self, Theme};
 use std::{cell::RefCell, mem::zeroed, path::PathBuf, ptr::null, ptr::null_mut};
@@ -61,6 +63,16 @@ struct App {
     /// Whether the system draws the window's border (Windows 11).
     system_border: bool,
     capture_attempts: u32,
+    hotkey: Hotkey,
+    hotkey_path: PathBuf,
+    /// Whether Windows has given us the shortcut.
+    registered: bool,
+    /// Waiting for the user to press a new shortcut.
+    recording: bool,
+    /// Why the last change of shortcut did not happen.
+    problem: Option<String>,
+    /// The Help tab button that Enter presses.
+    focus: Button,
 }
 
 thread_local! {
@@ -154,6 +166,8 @@ impl App {
     fn select_tab(&mut self, tab: Tab) {
         self.tab = tab;
         self.scroll = 0;
+        self.recording = false;
+        self.problem = None;
         self.fix_selection();
     }
 
@@ -479,9 +493,14 @@ fn show(hwnd: HWND) {
         let width = (WIDTH * dpi / 96).min(area.right - area.left);
         let height = (HEIGHT * dpi / 96).min(area.bottom - area.top);
 
+        let was_visible = IsWindowVisible(hwnd) != 0;
         with_app(|app| {
             if foreground != hwnd {
                 app.target = foreground;
+            }
+            // Opening is for the history, unless the shortcut needs attention.
+            if !was_visible && app.tab == Tab::Help && app.registered {
+                app.select_tab(Tab::Recent);
             }
             if app.dpi != dpi || app.font.is_null() {
                 app.dpi = dpi;
@@ -552,6 +571,125 @@ fn paste(hwnd: HWND) {
     }
 }
 
+fn register(hwnd: HWND, hotkey: Hotkey) -> bool {
+    let modifiers = hotkey.modifiers | MOD_NOREPEAT;
+    unsafe { RegisterHotKey(hwnd, HOTKEY_ID, modifiers, hotkey.key) != 0 }
+}
+
+/// Switches to a new shortcut, keeping the old one if Windows refuses it.
+fn change_hotkey(hwnd: HWND, new: Hotkey) {
+    let Some((old, was_registered)) = with_app(|app| (app.hotkey, app.registered)) else {
+        return;
+    };
+    let mut problem = new.problem().map(|why| format!("{}: {why}", new.name()));
+    let mut registered = was_registered;
+    if problem.is_none() {
+        unsafe { UnregisterHotKey(hwnd, HOTKEY_ID) };
+        registered = register(hwnd, new);
+        if !registered {
+            let kept = if was_registered && register(hwnd, old) {
+                registered = true;
+                format!(" Still using {}.", old.name())
+            } else {
+                String::new()
+            };
+            problem = Some(format!(
+                "Conflict: {} is used by another program or Windows.{kept}",
+                new.name()
+            ));
+        }
+    }
+    with_app(|app| {
+        app.recording = false;
+        app.registered = registered;
+        if problem.is_none() {
+            app.hotkey = new;
+            if new.save(&app.hotkey_path).is_err() {
+                problem = Some("Changed, but it could not be saved.".into());
+            }
+        }
+        app.problem = problem;
+    });
+    unsafe { InvalidateRect(hwnd, null(), 0) };
+}
+
+/// Takes a key press while waiting for a new shortcut.
+fn record_key(hwnd: HWND, key: VIRTUAL_KEY) {
+    let down = |key: VIRTUAL_KEY| unsafe { GetKeyState(key as i32) } < 0;
+    // Wait for the key that goes with the modifiers.
+    if matches!(key, VK_SHIFT | VK_CONTROL | VK_MENU | VK_LWIN | VK_RWIN) {
+        return;
+    }
+    let mut modifiers = 0;
+    for (held, bit) in [
+        (down(VK_CONTROL), MOD_CONTROL),
+        (down(VK_MENU), MOD_ALT),
+        (down(VK_SHIFT), MOD_SHIFT),
+        (down(VK_LWIN) || down(VK_RWIN), MOD_WIN),
+    ] {
+        if held {
+            modifiers |= bit;
+        }
+    }
+    if key == VK_ESCAPE && modifiers == 0 {
+        with_app(|app| app.recording = false);
+        unsafe { InvalidateRect(hwnd, null(), 0) };
+        return;
+    }
+    change_hotkey(
+        hwnd,
+        Hotkey {
+            modifiers,
+            key: key as u32,
+        },
+    );
+}
+
+fn press(hwnd: HWND, button: Button) {
+    match button {
+        Button::Change => {
+            // A conflict may have cleared since we last asked.
+            let retry = with_app(|app| {
+                app.focus = button;
+                app.problem = None;
+                app.recording = !app.recording;
+                (!app.registered).then_some(app.hotkey)
+            });
+            if let Some(Some(hotkey)) = retry {
+                let registered = register(hwnd, hotkey);
+                with_app(|app| app.registered = registered);
+            }
+            unsafe { InvalidateRect(hwnd, null(), 0) };
+        }
+        Button::Hide => unsafe {
+            ShowWindow(hwnd, SW_HIDE);
+        },
+        Button::Quit => unsafe {
+            DestroyWindow(hwnd);
+        },
+    }
+}
+
+fn help_key(hwnd: HWND, key: VIRTUAL_KEY) {
+    let step = match key {
+        VK_UP => -1,
+        VK_DOWN => 1,
+        VK_RETURN => {
+            if let Some(focus) = with_app(|app| app.focus) {
+                press(hwnd, focus);
+            }
+            return;
+        }
+        _ => return,
+    };
+    with_app(|app| {
+        let here = help::BUTTONS.iter().position(|&b| b == app.focus);
+        let next = (here.unwrap_or(0) as isize + step).rem_euclid(3);
+        app.focus = help::BUTTONS[next as usize];
+    });
+    unsafe { InvalidateRect(hwnd, null(), 0) };
+}
+
 fn send_ctrl_v() {
     let key = |vk: VIRTUAL_KEY, flags: KEYBD_EVENT_FLAGS| {
         let mut input: INPUT = unsafe { zeroed() };
@@ -584,6 +722,10 @@ fn key_down(hwnd: HWND, key: VIRTUAL_KEY) {
     let ctrl = unsafe { GetKeyState(VK_CONTROL as i32) } < 0;
     let mut client: RECT = unsafe { zeroed() };
     unsafe { GetClientRect(hwnd, &mut client) };
+    if with_app(|app| app.tab) == Some(Tab::Help) && !matches!(key, VK_ESCAPE | VK_LEFT | VK_RIGHT)
+    {
+        return help_key(hwnd, key);
+    }
     match key {
         VK_ESCAPE => unsafe {
             ShowWindow(hwnd, SW_HIDE);
@@ -599,12 +741,17 @@ fn key_down(hwnd: HWND, key: VIRTUAL_KEY) {
         VK_UP => drop(with_app(|app| app.move_selection(-1))),
         VK_DOWN => drop(with_app(|app| app.move_selection(1))),
         VK_LEFT | VK_RIGHT => drop(with_app(|app| {
-            // Ctrl pins (right) or unpins (left); either way the tab then changes.
-            if let (true, Some(index)) = (ctrl, app.selected) {
-                app.history.set_pinned(index, key == VK_RIGHT);
-                app.save();
+            let right = key == VK_RIGHT;
+            // Ctrl pins (right) or unpins (left) and follows the item.
+            if ctrl && app.tab != Tab::Help {
+                if let Some(index) = app.selected {
+                    app.history.set_pinned(index, right);
+                    app.save();
+                }
+                app.select_tab(if right { Tab::Pinned } else { Tab::Recent });
+            } else {
+                app.select_tab(app.tab.step(if right { 1 } else { -1 }));
             }
-            app.select_tab(app.tab.other());
         })),
         _ => return,
     }
@@ -613,47 +760,34 @@ fn key_down(hwnd: HWND, key: VIRTUAL_KEY) {
 }
 
 fn click(hwnd: HWND, x: i32, y: i32) {
+    let mut client: RECT = unsafe { zeroed() };
+    unsafe { GetClientRect(hwnd, &mut client) };
+    let mut button = None;
     let paste_item = with_app(|app| {
         if y >= app.scale(HEADER + TABS) {
+            if app.tab == Tab::Help {
+                let top = app.scale(HEADER + TABS);
+                button = help::button_at(client, top, &|v| app.scale(v), x, y);
+                return false;
+            }
             let index = app.row_at(y);
             app.selected = index.or(app.selected);
             return index.is_some();
         }
         let column = (x - app.scale(MARGIN)) / app.scale(TAB_WIDTH);
-        if y >= app.scale(HEADER) && x >= app.scale(MARGIN) && column < 2 {
-            app.select_tab(if column == 0 {
-                Tab::Recent
-            } else {
-                Tab::Pinned
-            });
+        if y >= app.scale(HEADER) && x >= app.scale(MARGIN) {
+            if let Some(&tab) = Tab::ALL.get(column as usize) {
+                app.select_tab(tab);
+            }
         }
         false
     });
-    if paste_item == Some(true) {
+    if let Some(button) = button {
+        press(hwnd, button);
+    } else if paste_item == Some(true) {
         paste(hwnd);
     } else {
         unsafe { InvalidateRect(hwnd, null(), 0) };
-    }
-}
-
-fn text(dc: HDC, value: &str, mut rect: RECT, color: COLORREF, format: DRAW_TEXT_FORMAT) {
-    // One line is shown, so only the start of a long item is worth converting.
-    let mut units: Vec<u16> = value
-        .chars()
-        .take(300)
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect::<String>()
-        .encode_utf16()
-        .collect();
-    unsafe {
-        SetTextColor(dc, color);
-        DrawTextW(
-            dc,
-            units.as_mut_ptr(),
-            units.len() as i32,
-            &mut rect,
-            format | DT_NOPREFIX,
-        );
     }
 }
 
@@ -693,19 +827,20 @@ fn draw(app: &App, canvas: &mut Canvas, client: RECT) {
         left: mark.right + s(10),
         ..inset(header)
     };
-    text(dc, "Clipboard Plus", title, theme.ink, line);
+    canvas.text("Clipboard Plus", title, theme.ink, line);
     unsafe { SelectObject(dc, app.font) };
 
     // Tabs: a segmented control.
     let track = RECT {
         left: s(MARGIN),
         top: s(HEADER),
-        right: s(MARGIN) + 2 * s(TAB_WIDTH),
+        right: s(MARGIN) + 3 * s(TAB_WIDTH),
         bottom: s(HEADER + TABS - 10),
     };
     canvas.fill(track, s(9), theme.track);
-    for (column, (tab, label)) in [(Tab::Recent, "Recent"), (Tab::Pinned, "Pinned")]
+    for (column, (tab, label)) in Tab::ALL
         .into_iter()
+        .zip(["Recent", "Pinned", "Help"])
         .enumerate()
     {
         let left = track.left + column as i32 * s(TAB_WIDTH);
@@ -733,8 +868,7 @@ fn draw(app: &App, canvas: &mut Canvas, client: RECT) {
             );
             canvas.fill(pill, s(7), theme.pill);
         }
-        text(
-            dc,
+        canvas.text(
             label,
             rect,
             if selected { theme.ink } else { theme.muted },
@@ -745,13 +879,23 @@ fn draw(app: &App, canvas: &mut Canvas, client: RECT) {
 
     let indices = app.history.indices(app.tab);
     let top = s(HEADER + TABS);
-    if indices.is_empty() {
+    if app.tab == Tab::Help {
+        let state = help::State {
+            hotkey: app.hotkey.name(),
+            registered: app.registered,
+            recording: app.recording,
+            problem: app.problem.clone(),
+            focus: app.focus,
+        };
+        let fonts = (app.font, app.title_font);
+        help::draw(canvas, theme, fonts, client, top, &s, &state);
+    } else if indices.is_empty() {
         let message = match app.tab {
             Tab::Recent => "Your copied text and images will appear here.",
             Tab::Pinned => "Press Ctrl+Right on a recent item to pin it.",
+            Tab::Help => "",
         };
-        text(
-            dc,
+        canvas.text(
             message,
             inset(row(top + s(24), s(ROW))),
             theme.muted,
@@ -791,13 +935,7 @@ fn draw(app: &App, canvas: &mut Canvas, client: RECT) {
             continue;
         };
         let Some(image) = item.image else {
-            text(
-                dc,
-                &item.text,
-                inset(rect),
-                theme.ink,
-                line | DT_END_ELLIPSIS,
-            );
+            canvas.text(&item.text, inset(rect), theme.ink, line | DT_END_ELLIPSIS);
             continue;
         };
         let mut label = inset(rect);
@@ -813,7 +951,7 @@ fn draw(app: &App, canvas: &mut Canvas, client: RECT) {
             ) + s(12);
         }
         let size = format!("Image {} × {}", image.width, image.height);
-        text(dc, &size, label, theme.muted, line | DT_END_ELLIPSIS);
+        canvas.text(&size, label, theme.muted, line | DT_END_ELLIPSIS);
     }
 
     if !app.system_border {
@@ -950,7 +1088,15 @@ unsafe extern "system" fn window_proc(
     lparam: LPARAM,
 ) -> LRESULT {
     match message {
-        WM_HOTKEY | WM_APP_SHOW => show(hwnd),
+        WM_HOTKEY => {
+            // Pressing the current shortcut while choosing one keeps it.
+            if with_app(|app| std::mem::take(&mut app.recording)) == Some(true) {
+                InvalidateRect(hwnd, null(), 0);
+            } else {
+                show(hwnd);
+            }
+        }
+        WM_APP_SHOW => show(hwnd),
         WM_CLIPBOARDUPDATE => {
             with_app(|app| app.capture_attempts = CAPTURE_ATTEMPTS);
             // Wait briefly: the program that copied may still hold the clipboard.
@@ -972,6 +1118,14 @@ unsafe extern "system" fn window_proc(
                 send_ctrl_v();
             }
         }
+        // Keys held with Alt arrive as "system" keys. Alt+F4 still quits.
+        WM_KEYDOWN | WM_SYSKEYDOWN
+            if with_app(|app| app.recording) == Some(true)
+                && !(message == WM_SYSKEYDOWN && wparam as VIRTUAL_KEY == VK_F4) =>
+        {
+            record_key(hwnd, wparam as VIRTUAL_KEY)
+        }
+        WM_SYSCHAR if with_app(|app| app.recording) == Some(true) => {}
         WM_KEYDOWN => key_down(hwnd, wparam as VIRTUAL_KEY),
         WM_LBUTTONUP => click(
             hwnd,
@@ -993,7 +1147,24 @@ unsafe extern "system" fn window_proc(
             InvalidateRect(hwnd, null(), 0);
         }
         WM_ACTIVATE if wparam as u32 & 0xffff == WA_INACTIVE => {
-            ShowWindow(hwnd, SW_HIDE);
+            // The Help tab stays up, so it can be read while using other programs.
+            let stay = with_app(|app| {
+                app.recording = false;
+                app.tab == Tab::Help
+            });
+            if stay == Some(true) {
+                InvalidateRect(hwnd, null(), 0);
+            } else {
+                ShowWindow(hwnd, SW_HIDE);
+            }
+        }
+        // Coming back by mouse from a window we stayed above: paste there.
+        WM_MOUSEACTIVATE => {
+            let foreground = GetForegroundWindow();
+            if foreground != hwnd {
+                with_app(|app| app.target = foreground);
+            }
+            return MA_ACTIVATE as LRESULT;
         }
         WM_SETTINGCHANGE => refresh_theme(hwnd),
         WM_PAINT => paint(hwnd),
@@ -1029,6 +1200,8 @@ pub fn run() {
         let path = history_path();
         let history = History::load(&path);
         let images = Store::new(path.with_file_name("images"));
+        let hotkey_path = path.with_file_name("hotkey.json");
+        let hotkey = Hotkey::load(&hotkey_path);
         APP.with(|app| {
             *app.borrow_mut() = Some(App {
                 history,
@@ -1044,6 +1217,12 @@ pub fn run() {
                 theme: theme::current(),
                 system_border: false,
                 capture_attempts: 0,
+                hotkey,
+                hotkey_path,
+                registered: false,
+                recording: false,
+                problem: None,
+                focus: Button::Change,
             })
         });
 
@@ -1074,20 +1253,14 @@ pub fn run() {
             return;
         }
         AddClipboardFormatListener(hwnd);
-        if RegisterHotKey(
-            hwnd,
-            HOTKEY_ID,
-            MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT,
-            VK_V as u32,
-        ) == 0
-        {
-            MessageBoxW(
-                null_mut(),
-                w!("Ctrl+Shift+V is already used by another program. Launch Clipboard Plus again to open your history."),
-                w!("Clipboard Plus"),
-                MB_ICONWARNING,
-            );
-        }
+        let registered = register(hwnd, hotkey);
+        with_app(|app| {
+            app.registered = registered;
+            // Open on the tab that explains the conflict and can fix it.
+            if !registered {
+                app.tab = Tab::Help;
+            }
+        });
         capture_clipboard(hwnd);
         show(hwnd);
 

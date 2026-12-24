@@ -15,12 +15,17 @@ Run `clipboard-plus.exe`. It records the text and images you copy while it is ru
 |-----|--------|
 | `Ctrl+Shift+V` | Open the history |
 | `↑` / `↓` | Move through items |
-| `←` / `→` | Switch between Recent and Pinned |
+| `←` / `→` | Switch between Recent, Pinned and Help |
 | `Ctrl+→` / `Ctrl+←` | Pin / unpin the selected item |
 | `Enter` or click | Paste into the window you came from |
 | `Delete` or `Backspace` | Remove the selected item |
 | `Esc` | Hide the window |
 | `Alt+F4` | Quit |
+
+The Help tab lists these keys, has buttons to hide or quit, and changes the
+shortcut that opens the window. It reports a conflict if Windows says the keys are
+taken. Programs that intercept keys without registering them cannot be detected.
+The window stays open on this tab when you click elsewhere.
 
 - The 20 most recent items are kept, plus everything you pin.
 - Text history is stored unencrypted in `%APPDATA%\ClipboardPlus\history.json`.
