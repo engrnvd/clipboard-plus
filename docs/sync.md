@@ -37,12 +37,20 @@ The first byte of each decrypted frame is its type:
 | 5 entry | one history entry: flags (1 = pinned), type 2 or 3, age (`u64`, ms since it was copied), then the text or PNG |
 | 6 ask | empty. Asks the other side to send all its entries |
 | 7 deleted | records of 40 bytes: the digest of a deleted entry, then its age (`u64`, ms since it was deleted) |
+| 8 pins | records of 41 bytes: an entry's digest, flags (1 = pinned), then the age of that choice (`u64`, ms) |
 
 Types 2 and 3 are something just copied and go on the receiver's clipboard.
 Entries do not: they are merged into the history by age. **Sync all entries**
 sends every entry, then an ask.
 
 Frames are limited to 12 MB (1 KB before the hello is verified).
+
+## Pinning
+
+Each side remembers when an entry was last pinned or unpinned. It sends a choice
+at once, preceded by the entry itself when pinning, and all its choices when a
+connection opens. The receiver applies a choice that is newer than its own, so
+the latest one wins. A pinned flag in a later entry does not overrule a choice.
 
 ## Deleting
 

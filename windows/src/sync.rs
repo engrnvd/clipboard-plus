@@ -35,6 +35,8 @@ const ENTRY: u8 = 5;
 const ASK: u8 = 6;
 /// Entries that were deleted: a digest and an age for each.
 const DELETED: u8 = 7;
+/// Entries that were pinned or unpinned: a digest, flags and an age for each.
+const PINS: u8 = 8;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Content {
@@ -102,6 +104,21 @@ fn encode_deleted(deletions: &[(Digest, u64)]) -> Vec<u8> {
     frame
 }
 
+/// A pin choice: the entry, whether pinned, and when it was chosen.
+pub type Pin = (Digest, bool, u64);
+
+/// A frame of pin choices.
+fn encode_pins(pins: &[Pin]) -> Vec<u8> {
+    let now = history::now();
+    let mut frame = vec![PINS];
+    for (digest, pinned, at) in pins {
+        frame.extend_from_slice(digest);
+        frame.push(u8::from(*pinned));
+        frame.extend_from_slice(&now.saturating_sub(*at).to_be_bytes());
+    }
+    frame
+}
+
 /// What a phone sent.
 #[derive(Debug, PartialEq)]
 pub enum Incoming {
@@ -112,12 +129,29 @@ pub enum Incoming {
     SendAll,
     /// Digests of deleted entries, each with the milliseconds since.
     Deleted(Vec<(Digest, u64)>),
+    /// Pin choices, each with the milliseconds since it was made.
+    Pins(Vec<Pin>),
 }
 
 impl Incoming {
     fn decode(frame: &[u8]) -> Option<Incoming> {
         match frame {
             [ASK] => Some(Incoming::SendAll),
+            [PINS, records @ ..] => Some(Incoming::Pins(
+                records
+                    .as_chunks::<41>()
+                    .0
+                    .iter()
+                    .filter_map(|record| {
+                        let (digest, rest) = record.split_at(32);
+                        Some((
+                            digest.try_into().ok()?,
+                            rest[0] & 1 != 0,
+                            u64::from_be_bytes(rest[1..].try_into().ok()?),
+                        ))
+                    })
+                    .collect(),
+            )),
             [DELETED, records @ ..] => Some(Incoming::Deleted(
                 records
                     .as_chunks::<40>()
@@ -199,6 +233,7 @@ struct Shared {
     outbox: Vec<Vec<u8>>,
     /// Told to each phone as it connects.
     deleted: Vec<(Digest, u64)>,
+    pins: Vec<Pin>,
 }
 
 type State = Arc<Mutex<Shared>>;
@@ -316,6 +351,23 @@ impl SyncServer {
             for peer in &shared.peers {
                 let _ = peer.queue.try_send(encode_deleted(new));
             }
+        }
+    }
+
+    /// Takes the pin choices to tell phones as they connect.
+    pub fn set_pins(&self, all: Vec<Pin>) {
+        lock(&self.state).pins = all;
+    }
+
+    /// Tells connected phones of a choice just made. A pinned entry goes with
+    /// it, for a phone that does not have it.
+    pub fn send_pin(&self, pin: Pin, entry: Option<Entry>) {
+        let entry = entry.and_then(|e| e.encode());
+        for peer in &lock(&self.state).peers {
+            if let Some(frame) = &entry {
+                let _ = peer.queue.try_send(frame.clone());
+            }
+            let _ = peer.queue.try_send(encode_pins(&[pin]));
         }
     }
 
@@ -481,6 +533,10 @@ fn serve(mut stream: TcpStream, state: &State, notify: &Notify) -> io::Result<()
         for frame in shared.outbox.drain(..) {
             let _ = queue.try_send(frame);
         }
+        // After the waiting copies, which the choices may be about.
+        if !shared.pins.is_empty() {
+            let _ = queue.try_send(encode_pins(&shared.pins));
+        }
         shared.next_peer += 1;
         let number = shared.next_peer;
         shared.peers.push(Peer {
@@ -601,6 +657,21 @@ mod tests {
         deletion(read_frame(&mut stream, &mut receive, MAX_FRAME).unwrap());
         let (mut later, _, mut theirs) = connect(sync.port, &key).unwrap();
         deletion(read_frame(&mut later, &mut theirs, MAX_FRAME).unwrap());
+
+        let pin = (gone, true, history::now() - 1000);
+        sync.set_pins(vec![pin]);
+        sync.send_pin(pin, None);
+        let pinned = |frame: Vec<u8>| match Incoming::decode(&frame) {
+            Some(Incoming::Pins(pins)) => {
+                assert_eq!((pins[0].0, pins[0].1), (gone, true));
+                assert!(pins[0].2 >= 1000);
+            }
+            other => panic!("{other:?}"),
+        };
+        pinned(read_frame(&mut stream, &mut receive, MAX_FRAME).unwrap());
+        let (mut last, _, mut theirs) = connect(sync.port, &key).unwrap();
+        deletion(read_frame(&mut last, &mut theirs, MAX_FRAME).unwrap());
+        pinned(read_frame(&mut last, &mut theirs, MAX_FRAME).unwrap());
 
         sync.unlink().unwrap();
         assert!(read_frame(&mut stream, &mut receive, MAX_FRAME).is_err());

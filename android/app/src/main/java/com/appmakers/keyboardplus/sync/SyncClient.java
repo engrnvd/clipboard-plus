@@ -35,9 +35,11 @@ public final class SyncClient {
         void onSendAll();
         /** Entries the PC deleted: a digest and an age for each. */
         void onDeleted(byte[] records);
+        /** The PC's pin choices: a digest, flags and an age for each. */
+        void onPins(byte[] records);
     }
 
-    private static final int HELLO = 1, TEXT = 2, IMAGE = 3, PING = 4, ENTRY = 5, ASK = 6, DELETED = 7;
+    private static final int HELLO = 1, TEXT = 2, IMAGE = 3, PING = 4, ENTRY = 5, ASK = 6, DELETED = 7, PINS = 8;
     public static final int MAX_FRAME = 12 << 20;
     private static final int OUTBOX = 20;
 
@@ -92,6 +94,10 @@ public final class SyncClient {
 
     public void sendDeletions(byte[] records) {
         queue(DELETED, records);
+    }
+
+    public void sendPins(byte[] records) {
+        queue(PINS, records);
     }
 
     /** Takes back a text still waiting to be sent, because it was deleted. */
@@ -315,6 +321,7 @@ public final class SyncClient {
                 else if (frame[0] == IMAGE) listener.onImage(body);
                 else if (frame[0] == ASK) listener.onSendAll();
                 else if (frame[0] == DELETED) listener.onDeleted(body);
+                else if (frame[0] == PINS) listener.onPins(body);
                 else if (frame[0] == ENTRY && body.length >= 10) entry(body);
             }
         } finally {

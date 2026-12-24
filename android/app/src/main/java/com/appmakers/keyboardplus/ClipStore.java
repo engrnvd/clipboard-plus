@@ -2,15 +2,18 @@ package com.appmakers.keyboardplus;
 
 import android.content.Context;
 import com.appmakers.keyboardplus.core.Deleted;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -21,12 +24,15 @@ final class ClipStore {
     static final int MAX_RECENT = 20;
     static final int MAX_TEXT = 1 << 20;
     static final int MAX_IMAGE_BYTES = 10 << 20;
+    private static final int PIN_RECORD = 41;
 
     static final class Item {
         final String text;
         /** The image's file name, or null for text. */
         final String image;
         boolean pinned;
+        /** When it was last pinned or unpinned, or 0 if never; the latest choice wins. */
+        long pinnedAt;
         /** When it was copied, to order entries from two devices. */
         long at;
 
@@ -67,8 +73,10 @@ final class ClipStore {
             for (int i = 0; i < saved.length(); i++) {
                 JSONObject o = saved.getJSONObject(i);
                 // Older histories have no times; go by the file's age.
-                items.add(new Item(o.optString("text"), o.has("image") ? o.getString("image") : null,
-                        o.optBoolean("pinned"), o.optLong("at", file.lastModified() - i * 1000L)));
+                Item item = new Item(o.optString("text"), o.has("image") ? o.getString("image") : null,
+                        o.optBoolean("pinned"), o.optLong("at", file.lastModified() - i * 1000L));
+                item.pinnedAt = o.optLong("pinnedAt");
+                items.add(item);
             }
         } catch (IOException | JSONException ignored) {
             // No history yet.
@@ -149,6 +157,54 @@ final class ClipStore {
         return removed;
     }
 
+    void setPinned(Item item, boolean pinned) {
+        item.pinned = pinned;
+        item.pinnedAt = System.currentTimeMillis();
+        save();
+    }
+
+    /**
+     * Every pin choice as it goes to the PC: a digest, flags and an age for
+     * each. Null if there are none.
+     */
+    byte[] pins() {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        long now = System.currentTimeMillis();
+        for (Item item : items) {
+            byte[] digest = item.pinnedAt == 0 ? null : digest(item);
+            if (digest == null) continue;
+            byte[] record = ByteBuffer.allocate(PIN_RECORD).put(digest).put((byte) (item.pinned ? 1 : 0))
+                    .putLong(Math.max(0, now - item.pinnedAt)).array();
+            out.write(record, 0, record.length);
+        }
+        return out.size() == 0 ? null : out.toByteArray();
+    }
+
+    /** Takes in the PC's pin choices where they are newer. True if anything changed. */
+    boolean applyPins(byte[] records) {
+        long now = System.currentTimeMillis();
+        List<byte[]> digests = new ArrayList<>();
+        for (Item item : items) digests.add(digest(item));
+        ByteBuffer in = ByteBuffer.wrap(records);
+        boolean changed = false;
+        while (in.remaining() >= PIN_RECORD) {
+            byte[] digest = new byte[32];
+            in.get(digest);
+            boolean pinned = (in.get() & 1) != 0;
+            long at = now - Math.max(0, in.getLong());
+            for (int i = 0; i < items.size(); i++) {
+                Item item = items.get(i);
+                if (at > item.pinnedAt && Arrays.equals(digest, digests.get(i))) {
+                    item.pinned = pinned;
+                    item.pinnedAt = at;
+                    changed = true;
+                }
+            }
+        }
+        if (changed) save();
+        return changed;
+    }
+
     File imageFile(Item item) {
         return new File(images, item.image);
     }
@@ -167,7 +223,9 @@ final class ClipStore {
         int old = find(item);
         if (old >= 0) {
             // Copied again: bring it to the top, still pinned if it was.
-            item.pinned = items.remove(old).pinned;
+            Item before = items.remove(old);
+            item.pinned = before.pinned;
+            item.pinnedAt = before.pinnedAt;
         }
         items.add(0, item);
         trim();
@@ -196,7 +254,8 @@ final class ClipStore {
         Item item = new Item(png == null ? text : "", png == null ? null : name, pinned, at);
         int old = find(item);
         if (old >= 0) {
-            items.get(old).pinned |= pinned;
+            // A pin chosen here is only changed by a later choice, in applyPins.
+            if (items.get(old).pinnedAt == 0) items.get(old).pinned |= pinned;
         } else {
             int place = 0;
             while (place < items.size() && items.get(place).at >= at) place++;
@@ -253,7 +312,7 @@ final class ClipStore {
         try {
             for (Item item : items) {
                 JSONObject o = new JSONObject().put("text", item.text).put("pinned", item.pinned)
-                        .put("at", item.at);
+                        .put("at", item.at).put("pinnedAt", item.pinnedAt);
                 if (item.image != null) o.put("image", item.image);
                 array.put(o);
             }

@@ -38,6 +38,8 @@ public class SyncInteropTest {
             public void onSendAll() {}
 
             public void onDeleted(byte[] records) {}
+
+            public void onPins(byte[] records) {}
         });
         client.start();
         assertEquals(true, received.poll(15, TimeUnit.SECONDS));

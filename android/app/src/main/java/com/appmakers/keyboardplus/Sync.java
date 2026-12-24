@@ -92,6 +92,28 @@ final class Sync implements ClipboardManager.OnPrimaryClipChangedListener, SyncC
         return true;
     }
 
+    /** Pins or unpins an entry here and on the PC. */
+    void setPinned(ClipStore.Item item, boolean pinned) {
+        ClipStore store = ClipStore.get(context);
+        store.setPinned(item, pinned);
+        if (client == null || !client.isConnected()) return;
+        // A pinned entry goes too, in case the PC does not have it.
+        if (pinned) sendEntry(store, item);
+        sendPins();
+    }
+
+    private void sendPins() {
+        byte[] records = ClipStore.get(context).pins();
+        if (records != null && client != null && client.isConnected()) client.sendPins(records);
+    }
+
+    private void sendEntry(ClipStore store, ClipStore.Item item) {
+        String text = item.text;
+        File image = item.image == null ? null : store.imageFile(item);
+        client.sendEntry(() -> image == null ? text.getBytes(StandardCharsets.UTF_8) : ClipStore.read(image),
+                image != null, item.pinned, item.at);
+    }
+
     /** Deletes a history entry here and on the PC. */
     void delete(ClipStore.Item item) {
         ClipStore store = ClipStore.get(context);
@@ -127,12 +149,7 @@ final class Sync implements ClipboardManager.OnPrimaryClipChangedListener, SyncC
     private void sendAll() {
         if (client == null) return;
         ClipStore store = ClipStore.get(context);
-        for (ClipStore.Item item : store.items) {
-            String text = item.text;
-            File image = item.image == null ? null : store.imageFile(item);
-            client.sendEntry(() -> image == null ? text.getBytes(StandardCharsets.UTF_8) : ClipStore.read(image),
-                    image != null, item.pinned, item.at);
-        }
+        for (ClipStore.Item item : store.items) sendEntry(store, item);
     }
 
     private void changed() {
@@ -241,6 +258,13 @@ final class Sync implements ClipboardManager.OnPrimaryClipChangedListener, SyncC
     }
 
     @Override
+    public void onPins(byte[] records) {
+        main.post(() -> {
+            if (ClipStore.get(context).applyPins(records)) changed();
+        });
+    }
+
+    @Override
     public void onSendAll() {
         main.post(this::sendAll);
     }
@@ -248,8 +272,11 @@ final class Sync implements ClipboardManager.OnPrimaryClipChangedListener, SyncC
     @Override
     public void onConnection(boolean connected) {
         main.post(() -> {
-            // Deletions made while out of reach.
-            if (connected) sendDeletions();
+            // Deletions and pins chosen while out of reach.
+            if (connected) {
+                sendDeletions();
+                sendPins();
+            }
             changed();
         });
     }

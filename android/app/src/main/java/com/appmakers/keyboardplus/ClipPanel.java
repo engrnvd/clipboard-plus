@@ -245,8 +245,7 @@ final class ClipPanel {
 
         row.addView(Panels.button(context, item.pinned ? "★" : "☆", item.pinned ? theme.accent : theme.muted,
                 v -> {
-                    item.pinned = !item.pinned;
-                    store.save();
+                    Sync.get(context).setPinned(item, !item.pinned);
                     changed.run();
                 }), dp(context, 40), dp(context, 44));
         row.addView(Panels.button(context, "✕", theme.muted, v -> {

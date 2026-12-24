@@ -7,7 +7,7 @@ use crate::history::{self, History, Item, Tab};
 use crate::hotkey::Hotkey;
 use crate::picture::{self, Bitmap, Store};
 use crate::startup;
-use crate::sync::{Content, Entry, Incoming, SyncServer};
+use crate::sync::{Content, Entry, Incoming, Pin, SyncServer};
 use crate::sync_tab;
 use crate::theme::{self, Theme};
 use std::{cell::RefCell, mem::zeroed, path::PathBuf, ptr::null, ptr::null_mut};
@@ -199,6 +199,66 @@ impl App {
         }
     }
 
+    /// Passes on every pin choice, for phones that connect later.
+    fn share_pins(&self) {
+        if let Some(sync) = &self.sync {
+            let chosen = self.history.items().iter().filter(|i| i.pinned_at > 0);
+            sync.set_pins(
+                chosen
+                    .filter_map(|item| {
+                        let digest = Self::content_of(&self.images, item)?.digest();
+                        Some((digest, item.pinned, item.pinned_at))
+                    })
+                    .collect(),
+            );
+        }
+    }
+
+    /// Pins or unpins here and on the phones.
+    fn pin(&mut self, index: usize, pinned: bool) {
+        if !self.history.set_pinned(index, pinned) {
+            return;
+        }
+        self.save();
+        self.share_pins();
+        let (Some(sync), Some(item)) = (&self.sync, self.history.get(index)) else {
+            return;
+        };
+        let Some(content) = Self::content_of(&self.images, item) else {
+            return;
+        };
+        let pin = (content.digest(), pinned, item.pinned_at);
+        let entry = pinned.then(|| Entry {
+            pinned,
+            age: history::now().saturating_sub(item.at),
+            content,
+        });
+        sync.send_pin(pin, entry);
+    }
+
+    /// Takes a phone's pin choices. True if any entry changed.
+    fn pin_for(&mut self, pins: Vec<Pin>) -> bool {
+        let now = history::now();
+        let digests: Vec<Option<Digest>> = self
+            .history
+            .items()
+            .iter()
+            .map(|item| Self::content_of(&self.images, item).map(|c| c.digest()))
+            .collect();
+        let mut changed = false;
+        for (digest, pinned, age) in pins {
+            if let Some(index) = digests.iter().position(|d| *d == Some(digest)) {
+                changed |= self
+                    .history
+                    .apply_pin(index, pinned, now.saturating_sub(age));
+            }
+        }
+        if changed {
+            self.share_pins();
+        }
+        changed
+    }
+
     /// Copying something again takes back its deletion.
     fn revive(&mut self, content: &Content) {
         if !self.deleted.list().is_empty() && self.deleted.remove(&content.digest()) {
@@ -296,6 +356,10 @@ impl App {
                     self.send_all(false);
                     continue;
                 }
+                Incoming::Pins(pins) => {
+                    merged |= self.pin_for(pins);
+                    continue;
+                }
                 Incoming::Deleted(deletions) => {
                     let gone = self.delete_for(deletions);
                     if !gone.is_empty() {
@@ -319,6 +383,7 @@ impl App {
                         text: text.replace('\n', "\r\n"),
                         image: None,
                         pinned: false,
+                        pinned_at: 0,
                         at: 0,
                     };
                     let dropped = self.history.add_text(item.text.clone());
@@ -332,6 +397,7 @@ impl App {
                         text: String::new(),
                         image: Some(image),
                         pinned: false,
+                        pinned_at: 0,
                         at: 0,
                     };
                     let dropped = self.capture_image(&data);
@@ -372,6 +438,7 @@ impl App {
             text,
             image,
             pinned: entry.pinned,
+            pinned_at: 0,
             at,
         };
         let Some(dropped) = self.history.merge(item.clone()) else {
@@ -431,6 +498,7 @@ impl App {
             self.share_deleted(&[record]);
             // Copying it again is news.
             self.synced = 0;
+            self.share_pins();
         }
         let indices = self.history.indices(self.tab);
         self.selected = indices.get(position).or(indices.first()).copied();
@@ -459,6 +527,7 @@ fn start_sync(hwnd: HWND) {
     with_app(|app| {
         app.sync = SyncServer::start(app.path.with_file_name("sync.json"), notify).ok();
         app.share_deleted(&[]);
+        app.share_pins();
     });
 }
 
@@ -989,8 +1058,7 @@ fn key_down(hwnd: HWND, key: VIRTUAL_KEY) {
             // Ctrl pins (right) or unpins (left) and follows the item.
             if ctrl && matches!(app.tab, Tab::Recent | Tab::Pinned) {
                 if let Some(index) = app.selected {
-                    app.history.set_pinned(index, right);
-                    app.save();
+                    app.pin(index, right);
                 }
                 app.select_tab(if right { Tab::Pinned } else { Tab::Recent });
             } else {

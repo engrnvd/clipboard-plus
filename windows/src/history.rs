@@ -26,6 +26,10 @@ pub struct Item {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image: Option<Image>,
     pub pinned: bool,
+    /// When it was last pinned or unpinned, or 0 if never, so that the latest
+    /// change wins between devices.
+    #[serde(default)]
+    pub pinned_at: u64,
     /// When it was copied, in milliseconds since 1970, to order entries from two devices.
     #[serde(default)]
     pub at: u64,
@@ -142,6 +146,7 @@ impl History {
             text,
             image: None,
             pinned: false,
+            pinned_at: 0,
             at: now(),
         })
     }
@@ -152,6 +157,7 @@ impl History {
             text: String::new(),
             image: Some(image),
             pinned: false,
+            pinned_at: 0,
             at: now(),
         })
     }
@@ -169,8 +175,10 @@ impl History {
     /// the new entry itself.
     pub fn merge(&mut self, new: Item) -> Option<Vec<Item>> {
         if let Some(index) = self.position(&new) {
-            let pin = new.pinned && !self.items[index].pinned;
-            self.items[index].pinned |= new.pinned;
+            // A pin chosen here is only changed by a later choice, in `apply_pin`.
+            let old = &mut self.items[index];
+            let pin = new.pinned && !old.pinned && old.pinned_at == 0;
+            old.pinned |= pin;
             return pin.then(Vec::new);
         }
         let index = self.items.iter().position(|item| item.at < new.at);
@@ -192,9 +200,27 @@ impl History {
         dropped
     }
 
-    pub fn set_pinned(&mut self, index: usize, pinned: bool) {
-        if let Some(item) = self.items.get_mut(index) {
-            item.pinned = pinned;
+    /// Pins or unpins. False if it already was so.
+    pub fn set_pinned(&mut self, index: usize, pinned: bool) -> bool {
+        match self.items.get_mut(index) {
+            Some(item) if item.pinned != pinned => {
+                item.pinned = pinned;
+                item.pinned_at = now();
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Takes another device's choice, if it is newer. True if anything changed.
+    pub fn apply_pin(&mut self, index: usize, pinned: bool, at: u64) -> bool {
+        match self.items.get_mut(index) {
+            Some(item) if at > item.pinned_at => {
+                item.pinned = pinned;
+                item.pinned_at = at;
+                true
+            }
+            _ => false,
         }
     }
 
@@ -210,6 +236,24 @@ impl History {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_latest_pin_wins() {
+        let mut history = History::default();
+        history.add_text("a".into());
+        assert!(history.set_pinned(0, true));
+        assert!(!history.set_pinned(0, true));
+        let at = history.items[0].pinned_at;
+        assert!(!history.apply_pin(0, false, at - 1));
+        assert!(history.apply_pin(0, false, at + 1));
+        // A stale copy of the entry does not pin it again.
+        let stale = Item {
+            pinned: true,
+            ..history.items[0].clone()
+        };
+        assert!(history.merge(stale).is_none());
+        assert!(!history.items[0].pinned);
+    }
 
     fn texts(history: &History, tab: Tab) -> Vec<&str> {
         history
@@ -235,6 +279,7 @@ mod tests {
             text: text.into(),
             image: None,
             pinned,
+            pinned_at: 0,
             at,
         };
         let mut history = History::default();
