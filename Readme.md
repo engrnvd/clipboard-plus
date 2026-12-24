@@ -1,50 +1,43 @@
 # Clipboard Plus
 
-A lightweight productivity application that supercharges your clipboard. Never lose copied text again!
+A lightweight clipboard history manager for Windows, written in Rust against the
+plain Windows API. It idles at about 1 MB of private memory.
 
-![Preview](assets/cbp.png)
-
-Clipboard Plus automatically remembers everything you copy and presents it in an easy-to-navigate list. Quickly access your copy history with keyboard shortcuts and manage important items by pinning them.
-
-## Features
-
-- **Automatic clipboard history** - Every text you copy is automatically saved
-- **Quick access popup** - Press `Ctrl+Shift+V` to browse your copy history
-- **Keyboard navigation** - Use arrow keys to move through your clipboard items
-- **Pin important items** - Keep frequently used text pinned for easy access
-- **Clean, minimal interface** - Stays out of your way until you need it
-
-## Installation
-
-### Linux
-1. Go to the [Releases](https://github.com/engrnvd/clipboard-plus/releases) section
-2. Download the latest `.deb` file
-3. Double-click the downloaded file to install
-4. Install required dependency:
-   ```bash
-   sudo apt-get install xdotool
-   ```
-
-### macOS
-*(Coming soon)*
-
-### Windows
-*(Coming soon)*
+The earlier Electron version (Linux and macOS) is on the `electron` branch.
 
 ## Usage
 
-### Basic Operations
-- **Copy anything** - Clipboard Plus works automatically in the background
-- **Open history** - Press `Ctrl+Shift+V` to show the clipboard history popup
-- **Navigate** - Use `↑/↓/←/→` arrow keys to move through your copied items
-- **Select** - Press `Enter` to paste the selected item
-- **Pin an item** - Select an item and press `Ctrl+→` to keep it permanently in your history
-- **Unpin an item** - Select a pinned item and press `Ctrl+←` to remove the pin
+Run `clipboard-plus.exe`. It records the text you copy while it is running.
 
-## Contributing
+| Key | Action |
+|-----|--------|
+| `Ctrl+Shift+V` | Open the history |
+| `↑` / `↓` | Move through items |
+| `←` / `→` | Switch between Recent and Pinned |
+| `Ctrl+→` / `Ctrl+←` | Pin / unpin the selected item |
+| `Enter` or click | Paste into the window you came from |
+| `Delete` | Remove the selected item |
+| `Esc` | Hide the window |
+| `Alt+F4` | Quit |
 
-Contributions, issues, and feature requests are welcome! Feel free to check the [issues page](https://github.com/your-repo/clipboard-plus/issues).
+- The 20 most recent items are kept, plus everything you pin.
+- History is stored unencrypted in `%APPDATA%\ClipboardPlus\history.json`.
+- Copies that ask not to be recorded (as password managers do) are skipped, as
+  are copies over about a million characters.
+- Windows does not let a normal program paste into one running as
+  administrator. The item is still on the clipboard, so press `Ctrl+V`.
 
-## License
+## Building
 
-No license. Feel free to use
+On Windows, with [Rust](https://rustup.rs) and the Visual Studio C++ build tools:
+
+```bash
+cargo build --release
+```
+
+From Linux or WSL, with [llvm-mingw](https://github.com/mstorsjo/llvm-mingw) on `PATH`:
+
+```bash
+rustup target add x86_64-pc-windows-gnullvm
+cargo build --release --target x86_64-pc-windows-gnullvm
+```
