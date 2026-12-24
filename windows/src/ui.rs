@@ -5,6 +5,8 @@ use crate::help::{self, Button};
 use crate::history::{History, Item, Tab};
 use crate::hotkey::Hotkey;
 use crate::picture::{self, Bitmap, Store};
+use crate::sync::{Content, SyncServer};
+use crate::sync_tab;
 use crate::theme::{self, Theme};
 use std::{cell::RefCell, mem::zeroed, path::PathBuf, ptr::null, ptr::null_mut};
 use windows_sys::{
@@ -25,6 +27,8 @@ use windows_sys::{
 
 const CLASS_NAME: PCWSTR = w!("ClipboardPlusWindow");
 const WM_APP_SHOW: u32 = WM_APP + 1;
+/// A phone connected, left or sent something.
+const WM_APP_SYNC: u32 = WM_APP + 2;
 const HOTKEY_ID: i32 = 1;
 const TIMER_PASTE: usize = 1;
 const TIMER_CAPTURE: usize = 2;
@@ -73,6 +77,10 @@ struct App {
     problem: Option<String>,
     /// The Help tab button that Enter presses.
     focus: Button,
+    /// Present once the Sync tab has been used.
+    sync: Option<SyncServer>,
+    /// The last content exchanged with phones, so it is not sent back.
+    synced: u64,
 }
 
 thread_local! {
@@ -174,12 +182,23 @@ impl App {
     fn capture(&mut self, grab: Grab) {
         // Adding can shift or drop items, so find the selection again by content.
         let selected = self.selected.and_then(|i| self.history.get(i)).cloned();
-        let dropped = match grab {
-            Grab::Text(text) => self.history.add_text(text),
-            Grab::Png(data) => self.capture_image(&data),
-            Grab::Pixels(bitmap) => {
-                picture::encode(&bitmap).and_then(|data| self.capture_image(&data))
-            }
+        let content = match grab {
+            Grab::Text(text) => Content::Text(text.replace("\r\n", "\n")),
+            Grab::Png(data) => Content::Png(data),
+            Grab::Pixels(bitmap) => match picture::encode(&bitmap) {
+                Some(data) => Content::Png(data),
+                None => return,
+            },
+        };
+        let mark = fingerprint(&content);
+        if let Some(sync) = self.sync.as_ref().filter(|_| mark != self.synced) {
+            sync.send(&content);
+        }
+        self.synced = mark;
+        let dropped = match content {
+            // The history keeps Windows line endings.
+            Content::Text(text) => self.history.add_text(text.replace('\n', "\r\n")),
+            Content::Png(data) => self.capture_image(&data),
         };
         if let Some(dropped) = dropped {
             self.discard(&dropped);
@@ -198,6 +217,49 @@ impl App {
             self.images.delete(image.id);
         }
         Some(dropped)
+    }
+
+    /// Records what phones sent. Returns the clipboard formats for the newest.
+    fn receive(&mut self) -> Option<Vec<(u32, Vec<u8>)>> {
+        let incoming = self.sync.as_ref()?.take_incoming();
+        let mut newest = None;
+        for content in incoming {
+            let mark = fingerprint(&content);
+            let (item, png, dropped) = match content {
+                Content::Text(text) => {
+                    if text.is_empty() || text.len() > MAX_TEXT_UNITS {
+                        continue;
+                    }
+                    let item = Item {
+                        text: text.replace('\n', "\r\n"),
+                        image: None,
+                        pinned: false,
+                    };
+                    let dropped = self.history.add_text(item.text.clone());
+                    (item, None, dropped)
+                }
+                Content::Png(data) => {
+                    let Some(image) = picture::describe(&data) else {
+                        continue;
+                    };
+                    let item = Item {
+                        text: String::new(),
+                        image: Some(image),
+                        pinned: false,
+                    };
+                    let dropped = self.capture_image(&data);
+                    (item, Some(data), dropped)
+                }
+            };
+            self.discard(&dropped.unwrap_or_default());
+            self.synced = mark;
+            newest = Some(formats_for(&item, png));
+        }
+        if newest.is_some() {
+            self.fix_selection();
+            self.save();
+        }
+        newest
     }
 
     fn discard(&self, items: &[Item]) {
@@ -220,6 +282,28 @@ impl App {
         self.save();
         Some(item)
     }
+}
+
+/// Tells contents apart without keeping them.
+fn fingerprint(content: &Content) -> u64 {
+    match content {
+        Content::Text(text) => picture::id(text.as_bytes()),
+        Content::Png(data) => !picture::id(data),
+    }
+}
+
+/// Listens for phones, if it is not already doing so.
+fn start_sync(hwnd: HWND) {
+    if with_app(|app| app.sync.is_some()) != Some(false) {
+        return;
+    }
+    let window = hwnd as usize;
+    let notify = move || unsafe {
+        PostMessageW(window as HWND, WM_APP_SYNC, 0, 0);
+    };
+    with_app(|app| {
+        app.sync = SyncServer::start(app.path.with_file_name("sync.json"), notify).ok();
+    });
 }
 
 /// What was found on the clipboard.
@@ -499,7 +583,7 @@ fn show(hwnd: HWND) {
                 app.target = foreground;
             }
             // Opening is for the history, unless the shortcut needs attention.
-            if !was_visible && app.tab == Tab::Help && app.registered {
+            if !was_visible && matches!(app.tab, Tab::Sync | Tab::Help) && app.registered {
                 app.select_tab(Tab::Recent);
             }
             if app.dpi != dpi || app.font.is_null() {
@@ -722,9 +806,13 @@ fn key_down(hwnd: HWND, key: VIRTUAL_KEY) {
     let ctrl = unsafe { GetKeyState(VK_CONTROL as i32) } < 0;
     let mut client: RECT = unsafe { zeroed() };
     unsafe { GetClientRect(hwnd, &mut client) };
-    if with_app(|app| app.tab) == Some(Tab::Help) && !matches!(key, VK_ESCAPE | VK_LEFT | VK_RIGHT)
-    {
-        return help_key(hwnd, key);
+    let tab = with_app(|app| app.tab);
+    if !matches!(key, VK_ESCAPE | VK_LEFT | VK_RIGHT) {
+        match tab {
+            Some(Tab::Help) => return help_key(hwnd, key),
+            Some(Tab::Sync) => return,
+            _ => {}
+        }
     }
     match key {
         VK_ESCAPE => unsafe {
@@ -743,7 +831,7 @@ fn key_down(hwnd: HWND, key: VIRTUAL_KEY) {
         VK_LEFT | VK_RIGHT => drop(with_app(|app| {
             let right = key == VK_RIGHT;
             // Ctrl pins (right) or unpins (left) and follows the item.
-            if ctrl && app.tab != Tab::Help {
+            if ctrl && matches!(app.tab, Tab::Recent | Tab::Pinned) {
                 if let Some(index) = app.selected {
                     app.history.set_pinned(index, right);
                     app.save();
@@ -756,15 +844,38 @@ fn key_down(hwnd: HWND, key: VIRTUAL_KEY) {
         _ => return,
     }
     with_app(|app| app.scroll_to_selection(client.bottom));
+    if with_app(|app| app.tab) == Some(Tab::Sync) {
+        start_sync(hwnd);
+    }
     unsafe { InvalidateRect(hwnd, null(), 0) };
+}
+
+fn unlink_devices(hwnd: HWND) {
+    let sure = unsafe {
+        MessageBoxW(
+            hwnd,
+            w!("Every paired phone will have to scan a new code. Unlink them all?"),
+            w!("Clipboard Plus"),
+            MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2,
+        )
+    };
+    if sure == IDYES {
+        with_app(|app| app.sync.as_ref().map(SyncServer::unlink));
+        unsafe { InvalidateRect(hwnd, null(), 0) };
+    }
 }
 
 fn click(hwnd: HWND, x: i32, y: i32) {
     let mut client: RECT = unsafe { zeroed() };
     unsafe { GetClientRect(hwnd, &mut client) };
     let mut button = None;
+    let mut unlink = false;
     let paste_item = with_app(|app| {
         if y >= app.scale(HEADER + TABS) {
+            if app.tab == Tab::Sync {
+                unlink = sync_tab::unlink_at(client, &|v| app.scale(v), x, y);
+                return false;
+            }
             if app.tab == Tab::Help {
                 let top = app.scale(HEADER + TABS);
                 button = help::button_at(client, top, &|v| app.scale(v), x, y);
@@ -782,7 +893,12 @@ fn click(hwnd: HWND, x: i32, y: i32) {
         }
         false
     });
-    if let Some(button) = button {
+    if unlink {
+        unlink_devices(hwnd);
+    } else if with_app(|app| app.tab) == Some(Tab::Sync) {
+        start_sync(hwnd);
+        unsafe { InvalidateRect(hwnd, null(), 0) };
+    } else if let Some(button) = button {
         press(hwnd, button);
     } else if paste_item == Some(true) {
         paste(hwnd);
@@ -834,13 +950,13 @@ fn draw(app: &App, canvas: &mut Canvas, client: RECT) {
     let track = RECT {
         left: s(MARGIN),
         top: s(HEADER),
-        right: s(MARGIN) + 3 * s(TAB_WIDTH),
+        right: s(MARGIN) + Tab::ALL.len() as i32 * s(TAB_WIDTH),
         bottom: s(HEADER + TABS - 10),
     };
     canvas.fill(track, s(9), theme.track);
     for (column, (tab, label)) in Tab::ALL
         .into_iter()
-        .zip(["Recent", "Pinned", "Help"])
+        .zip(["Recent", "Pinned", "Sync", "Help"])
         .enumerate()
     {
         let left = track.left + column as i32 * s(TAB_WIDTH);
@@ -879,7 +995,18 @@ fn draw(app: &App, canvas: &mut Canvas, client: RECT) {
 
     let indices = app.history.indices(app.tab);
     let top = s(HEADER + TABS);
-    if app.tab == Tab::Help {
+    if app.tab == Tab::Sync {
+        let state = sync_tab::State {
+            uri: app.sync.as_ref().map(SyncServer::pairing_uri),
+            devices: app
+                .sync
+                .as_ref()
+                .map(SyncServer::devices)
+                .unwrap_or_default(),
+        };
+        let fonts = (app.font, app.title_font);
+        sync_tab::draw(canvas, theme, fonts, client, top, &s, &state);
+    } else if app.tab == Tab::Help {
         let state = help::State {
             hotkey: app.hotkey.name(),
             registered: app.registered,
@@ -893,7 +1020,7 @@ fn draw(app: &App, canvas: &mut Canvas, client: RECT) {
         let message = match app.tab {
             Tab::Recent => "Your copied text and images will appear here.",
             Tab::Pinned => "Press Ctrl+Right on a recent item to pin it.",
-            Tab::Help => "",
+            Tab::Sync | Tab::Help => "",
         };
         canvas.text(
             message,
@@ -1097,6 +1224,12 @@ unsafe extern "system" fn window_proc(
             }
         }
         WM_APP_SHOW => show(hwnd),
+        WM_APP_SYNC => {
+            if let Some(Some(formats)) = with_app(App::receive) {
+                write_clipboard(hwnd, &formats);
+            }
+            InvalidateRect(hwnd, null(), 0);
+        }
         WM_CLIPBOARDUPDATE => {
             with_app(|app| app.capture_attempts = CAPTURE_ATTEMPTS);
             // Wait briefly: the program that copied may still hold the clipboard.
@@ -1147,10 +1280,10 @@ unsafe extern "system" fn window_proc(
             InvalidateRect(hwnd, null(), 0);
         }
         WM_ACTIVATE if wparam as u32 & 0xffff == WA_INACTIVE => {
-            // The Help tab stays up, so it can be read while using other programs.
+            // Help and Sync stay up, to be read or scanned while doing other things.
             let stay = with_app(|app| {
                 app.recording = false;
-                app.tab == Tab::Help
+                matches!(app.tab, Tab::Sync | Tab::Help)
             });
             if stay == Some(true) {
                 InvalidateRect(hwnd, null(), 0);
@@ -1223,6 +1356,8 @@ pub fn run() {
                 recording: false,
                 problem: None,
                 focus: Button::Change,
+                sync: None,
+                synced: 0,
             })
         });
 
@@ -1262,6 +1397,9 @@ pub fn run() {
             }
         });
         capture_clipboard(hwnd);
+        if with_app(|app| app.path.with_file_name("sync.json").exists()) == Some(true) {
+            start_sync(hwnd);
+        }
         show(hwnd);
 
         let mut message: MSG = zeroed();

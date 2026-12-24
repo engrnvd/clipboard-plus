@@ -1,0 +1,92 @@
+package com.appmakers.keyboardplus;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+
+import com.appmakers.keyboardplus.core.Dictionary;
+import com.appmakers.keyboardplus.core.TextRules;
+import com.appmakers.keyboardplus.core.UserWords;
+import com.appmakers.keyboardplus.sync.PairInfo;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import org.junit.Test;
+
+public class CoreTest {
+    private static Dictionary load(String code) throws IOException {
+        try (InputStream in = new FileInputStream("src/main/assets/dict/" + code + ".txt")) {
+            return Dictionary.load(in);
+        }
+    }
+
+    @Test
+    public void everyDictionaryIsSortedForSearching() throws IOException {
+        for (Language language : Language.ALL) {
+            Dictionary dictionary = load(language.code);
+            String text = new String(java.nio.file.Files.readAllBytes(
+                    new File("src/main/assets/dict/" + language.code + ".txt").toPath()), "UTF-8");
+            for (String line : text.split("\n")) {
+                String word = line.substring(0, line.indexOf('\t'));
+                assertTrue(language.code + " " + word, dictionary.weight(word) > 0);
+            }
+        }
+    }
+
+    @Test
+    public void predictsAndCorrects() throws IOException {
+        Dictionary english = load("en");
+        assertEquals("the", english.completions("th", 30).stream().filter("the"::equals).findFirst().orElse(null));
+        String alphabet = Language.ALL[0].alphabet();
+        assertEquals("the", english.correction("teh", alphabet));
+        assertEquals("don't", english.correction("dont", alphabet));
+        assertNull(english.correction("the", alphabet));
+        assertEquals("hello", english.correction("helo", alphabet));
+        assertNull(english.correction("xqzvk", alphabet));
+        assertNotNull(load("ur").completions("م", 3).get(0));
+    }
+
+    @Test
+    public void typingRules() {
+        assertEquals("wor", TextRules.currentWord("hello wor"));
+        assertEquals("hello", TextRules.previousWord("hello wor"));
+        assertEquals("क्या", TextRules.currentWord("अरे क्या"));
+        assertTrue(TextRules.startsSentence(""));
+        assertTrue(TextRules.startsSentence("Done. "));
+        assertTrue(!TextRules.startsSentence("www."));
+        assertTrue(TextRules.canEndSentence("word "));
+        assertTrue(!TextRules.canEndSentence("word. "));
+        assertEquals("Hello", TextRules.matchCase("hello", "He"));
+        assertEquals("HELLO", TextRules.matchCase("hello", "HE"));
+        assertEquals("I'm", TextRules.matchCase("i'm", "i"));
+    }
+
+    @Test
+    public void learnsTheNextWord() throws IOException {
+        File file = File.createTempFile("learned", ".tsv");
+        UserWords words = new UserWords(file);
+        words.learn("good", "morning");
+        words.learn("good", "morning");
+        words.learn("good", "night");
+        words.save();
+        UserWords again = new UserWords(file);
+        assertEquals("morning", again.next("Good", 2).get(0));
+        assertEquals("morning", again.completions("mor", 2).get(0));
+        assertTrue(again.completions("nig", 2).isEmpty()); // only seen once
+        file.delete();
+    }
+
+    @Test
+    public void readsPairingCodesForLocalAddressesOnly() {
+        String key = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+        String base = "keyboardplus://pair?v=1&id=ab&key=" + key + "&port=47821&name=PC&hosts=";
+        PairInfo info = PairInfo.parse(base + "192.168.1.5,8.8.8.8,evil.example");
+        assertEquals("[192.168.1.5]", info.hosts.toString());
+        assertEquals(32, info.key.length);
+        assertNull(PairInfo.parse(base + "8.8.8.8"));
+        assertNull(PairInfo.parse("https://example.com"));
+        assertNull(PairInfo.parse(null));
+    }
+}

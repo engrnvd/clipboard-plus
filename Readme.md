@@ -1,7 +1,11 @@
 # Clipboard Plus
 
-A lightweight clipboard history manager for Windows, written in Rust against the
-plain Windows API. It idles at about 1 MB of private memory.
+Two apps that share a clipboard:
+
+- **Clipboard Plus** (`windows/`): a lightweight clipboard history manager for
+  Windows, written in Rust against the plain Windows API.
+- **Keyboard Plus** (`android/`): a small Android keyboard with arrow keys, a
+  number row, predictions, emoji and clipboard history.
 
 The earlier Electron version (Linux and macOS) is on the `electron` branch.
 
@@ -15,7 +19,7 @@ Run `clipboard-plus.exe`. It records the text and images you copy while it is ru
 |-----|--------|
 | `Ctrl+Shift+V` | Open the history |
 | `↑` / `↓` | Move through items |
-| `←` / `→` | Switch between Recent, Pinned and Help |
+| `←` / `→` | Switch between Recent, Pinned, Sync and Help |
 | `Ctrl+→` / `Ctrl+←` | Pin / unpin the selected item |
 | `Enter` or click | Paste into the window you came from |
 | `Delete` or `Backspace` | Remove the selected item |
@@ -37,7 +41,30 @@ The window stays open on this tab when you click elsewhere.
 - Windows does not let a normal program paste into one running as
   administrator. The item is still on the clipboard, so press `Ctrl+V`.
 
-## Building
+## Syncing with a phone
+
+1. Install `keyboard-plus.apk` and open Keyboard Plus. Turn the keyboard on and
+   switch to it.
+2. On the PC, open the Sync tab. If Windows Firewall asks, allow access on
+   private networks.
+3. In Keyboard Plus, choose **Scan the PC's code**.
+
+Copies then appear on both devices. They go straight from one to the other,
+encrypted, with no server, so both must be on the same network. The phone syncs
+only while Keyboard Plus is the selected keyboard, because Android lets only the
+keyboard read the clipboard in the background. Anyone who scans the code can
+read what you copy; **Unlink all devices** makes a new one. The protocol is in
+[docs/sync.md](docs/sync.md).
+
+## Keyboard Plus
+
+Languages: English, Urdu, Hindi, Spanish, Arabic, French, Bengali, Portuguese,
+Russian and Indonesian. Swipe the space bar to switch, or hold it and drag to
+move the cursor. Chinese is not included, as it needs a Pinyin engine.
+
+## Building Clipboard Plus
+
+Run these in `windows/`.
 
 On Windows, with [Rust](https://rustup.rs) and the Visual Studio C++ build tools:
 
@@ -51,3 +78,15 @@ From Linux or WSL, with [llvm-mingw](https://github.com/mstorsjo/llvm-mingw) on 
 rustup target add x86_64-pc-windows-gnullvm
 cargo build --release --target x86_64-pc-windows-gnullvm
 ```
+
+## Building Keyboard Plus
+
+From WSL, using the Android SDK installed on Windows and a JDK 17:
+
+```bash
+./android/build.sh
+```
+
+The APK is written to `android/app/build/keyboard-plus.apk`. It is signed with
+the debug key, for installing by hand. Third-party data and libraries are listed
+in [android/THIRD_PARTY.md](android/THIRD_PARTY.md).

@@ -35,12 +35,13 @@ impl Item {
 pub enum Tab {
     Recent,
     Pinned,
-    /// Shows no items.
+    /// Shows no items, nor does `Help`.
+    Sync,
     Help,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 3] = [Tab::Recent, Tab::Pinned, Tab::Help];
+    pub const ALL: [Tab; 4] = [Tab::Recent, Tab::Pinned, Tab::Sync, Tab::Help];
 
     /// The tab `step` places to the right, wrapping around.
     pub fn step(self, step: isize) -> Tab {
@@ -86,7 +87,7 @@ impl History {
 
     /// Indices of the items shown on a tab, in display order.
     pub fn indices(&self, tab: Tab) -> Vec<usize> {
-        if tab == Tab::Help {
+        if matches!(tab, Tab::Sync | Tab::Help) {
             return Vec::new();
         }
         let pinned = tab == Tab::Pinned;

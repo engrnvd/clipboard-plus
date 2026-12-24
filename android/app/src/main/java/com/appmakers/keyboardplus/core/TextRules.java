@@ -1,0 +1,57 @@
+package com.appmakers.keyboardplus.core;
+
+/** The typing rules, kept free of Android so they can be tested. */
+public final class TextRules {
+    private TextRules() {}
+
+    public static boolean isWordChar(int c) {
+        if (Character.isLetter(c) || c == '\'' || c == 0x200C) return true;
+        int type = Character.getType(c);
+        return type == Character.NON_SPACING_MARK || type == Character.COMBINING_SPACING_MARK;
+    }
+
+    /** The word the cursor is at the end of, or "". */
+    public static String currentWord(CharSequence before) {
+        int i = before.length();
+        while (i > 0 && isWordChar(before.charAt(i - 1))) i--;
+        return before.subSequence(i, before.length()).toString();
+    }
+
+    /** The word before the current one, in the same sentence, or "". */
+    public static String previousWord(CharSequence before) {
+        int end = before.length() - currentWord(before).length();
+        while (end > 0 && before.charAt(end - 1) == ' ') end--;
+        return currentWord(before.subSequence(0, end));
+    }
+
+    public static boolean isSentenceEnd(char c) {
+        return ".!?\u06D4\u061F\u0964".indexOf(c) >= 0;
+    }
+
+    /** Punctuation that sits against the word before it. */
+    public static boolean isPunctuation(char c) {
+        return isSentenceEnd(c) || ",;:\u060C".indexOf(c) >= 0;
+    }
+
+    /** Whether the next letter starts a sentence. */
+    public static boolean startsSentence(CharSequence before) {
+        int i = before.length();
+        while (i > 0 && before.charAt(i - 1) == ' ') i--;
+        if (i == 0 || before.charAt(i - 1) == '\n') return true;
+        return i < before.length() && isSentenceEnd(before.charAt(i - 1));
+    }
+
+    /** Whether a second space should turn the first into a full stop. */
+    public static boolean canEndSentence(CharSequence before) {
+        int n = before.length();
+        return n >= 2 && before.charAt(n - 1) == ' ' && Character.isLetterOrDigit(before.charAt(n - 2));
+    }
+
+    /** Gives a dictionary word the capitals of what was typed. */
+    public static String matchCase(String word, String typed) {
+        if (word.equals("i") || word.startsWith("i'")) return "I" + word.substring(1);
+        if (typed.isEmpty() || !Character.isUpperCase(typed.charAt(0))) return word;
+        if (typed.length() > 1 && typed.equals(typed.toUpperCase())) return word.toUpperCase();
+        return Character.toUpperCase(word.charAt(0)) + word.substring(1);
+    }
+}

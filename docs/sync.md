@@ -1,0 +1,44 @@
+# Clipboard sync protocol
+
+Devices talk directly over the local network. There is no server.
+
+## Pairing
+
+The PC shows a QR code holding this URI:
+
+    keyboardplus://pair?v=1&id=<pc id, 32 hex>&key=<shared key, 64 hex>&port=<tcp port>&hosts=<ip,ip>&name=<pc name>
+
+The key is 256 random bits. Anyone who has the code can join, so it is only
+shown on the PC's screen. "Unlink all devices" replaces it.
+
+## Connection
+
+The phone connects to the PC over TCP (port 47821 unless taken) and keeps the
+connection open.
+
+1. Phone sends `CBP1` and a 16-byte random nonce.
+2. PC sends a 16-byte random nonce.
+3. Both derive one key per direction:
+   `HMAC-SHA256(shared key, "c2s" | phone nonce | PC nonce)` and the same with `"s2c"`.
+4. Everything after is frames: a 4-byte big-endian length, then AES-256-GCM
+   ciphertext and 16-byte tag. The GCM nonce is 4 zero bytes and an 8-byte
+   big-endian frame counter starting at 0, per direction.
+
+Fresh nonces give fresh keys, so recorded traffic cannot be replayed.
+
+The first byte of each decrypted frame is its type:
+
+| Type | Payload |
+|------|---------|
+| 1 hello | device name, UTF-8. First frame from the phone, then from the PC |
+| 2 text | UTF-8 with `\n` line endings |
+| 3 image | PNG |
+| 4 ping | empty. The phone sends one every 45 s and the PC answers |
+
+Frames are limited to 12 MB (1 KB before the hello is verified).
+
+## Finding the PC again
+
+If none of the known addresses answers, the phone broadcasts over UDP, on the
+same port number, `CBPD` followed by the first 8 bytes of `SHA-256(shared key)`.
+The PC with that key replies with the same bytes.

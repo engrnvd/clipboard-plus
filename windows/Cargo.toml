@@ -8,6 +8,7 @@ license = "ISC"
 
 [dependencies]
 png = "0.18.1"
+qrcodegen = "1.8.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 windows-sys = { version = "0.101", features = [
@@ -15,6 +16,7 @@ windows-sys = { version = "0.101", features = [
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
     "Win32_Security",
+    "Win32_Security_Cryptography",
     "Win32_System_DataExchange",
     "Win32_System_LibraryLoader",
     "Win32_System_Memory",

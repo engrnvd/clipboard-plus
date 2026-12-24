@@ -1,7 +1,13 @@
-/target
+/windows/target
+/android/**/build/
+/android/.gradle/
+/android/local.properties
+# Reference screenshots hold personal details.
+/prompts/ss/
 .idea/
 .vscode/
 *.log
+*.keystore
 *~
 *.sw?
 .DS_Store
