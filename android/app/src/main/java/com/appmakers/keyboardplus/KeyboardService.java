@@ -21,6 +21,7 @@ import android.text.InputType;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
@@ -80,7 +81,7 @@ public final class KeyboardService extends InputMethodService implements Keyboar
     /** False in password fields and the like. */
     private boolean predicting;
     private boolean plainText;
-    private long lastSpace;
+    private long lastSpace, lastShift;
     private boolean autoSpaced;
     /** Set by the emoji key, until its ":" is gone. */
     private boolean colonKey;
@@ -535,6 +536,7 @@ public final class KeyboardService extends InputMethodService implements Keyboar
     @Override
     public void onText(String text) {
         InputConnection input = getCurrentInputConnection();
+        lastShift = 0;
         if (search != null) {
             search.append(text.toLowerCase());
             searchChanged();
@@ -659,8 +661,12 @@ public final class KeyboardService extends InputMethodService implements Keyboar
         }
         switch (code) {
             case KeyboardView.SHIFT:
+                long now = SystemClock.uptimeMillis();
+                // A second tap locks capitals.
                 if (keys.isCapsLock()) keys.setShift(false, false);
+                else if (now - lastShift < ViewConfiguration.getDoubleTapTimeout()) keys.setShift(true, true);
                 else keys.setShift(!keys.isShifted(), false);
+                lastShift = now;
                 break;
             case KeyboardView.SYMBOLS: keys.showPage(1); break;
             case KeyboardView.MORE_SYMBOLS: keys.showPage(keys.page() == 1 ? 2 : 1); break;

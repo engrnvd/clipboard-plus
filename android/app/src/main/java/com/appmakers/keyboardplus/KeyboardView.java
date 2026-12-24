@@ -278,6 +278,8 @@ final class KeyboardView extends View {
                 float offset = key.hint != null && page == 0 ? dp(4) : 0;
                 if (arrow) drawArrow(canvas, key.code, face.centerX(), face.centerY());
                 else if (key.code == EMOJI) drawEmojiIcon(canvas, face.centerX(), face.centerY());
+                else if (key.code == SHIFT) drawShift(canvas, face.centerX(), face.centerY());
+                else if (key.code == ENTER && key.label.equals("⏎")) drawEnter(canvas, face.centerX(), face.centerY());
                 else drawCentered(canvas, key.label, face.centerX(), face.centerY() + offset);
                 if (key.hint != null) {
                     paint.setColor(palette.muted);
@@ -295,10 +297,7 @@ final class KeyboardView extends View {
 
     /** A chevron, so that all four arrows match whatever the phone's font. */
     private void drawArrow(Canvas canvas, int code, float x, float y) {
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(dp(2));
-        paint.setStrokeCap(Paint.Cap.ROUND);
-        paint.setStrokeJoin(Paint.Join.ROUND);
+        stroke();
         Path path = new Path();
         path.moveTo(-dp(7), dp(3.5f));
         path.lineTo(0, -dp(3.5f));
@@ -309,6 +308,46 @@ final class KeyboardView extends View {
         canvas.drawPath(path, paint);
         canvas.restore();
         paint.setStyle(Paint.Style.FILL);
+    }
+
+    /** An arrow: hollow for small letters, solid for one capital, underlined for caps lock. */
+    private void drawShift(Canvas canvas, float x, float y) {
+        float lift = capsLock ? dp(2) : 0;
+        Path arrow = new Path();
+        arrow.moveTo(x, y - dp(9) - lift);
+        arrow.lineTo(x + dp(9), y - lift);
+        arrow.lineTo(x + dp(4.5f), y - lift);
+        arrow.lineTo(x + dp(4.5f), y + dp(8) - lift);
+        arrow.lineTo(x - dp(4.5f), y + dp(8) - lift);
+        arrow.lineTo(x - dp(4.5f), y - lift);
+        arrow.lineTo(x - dp(9), y - lift);
+        arrow.close();
+        stroke();
+        if (shift || capsLock) paint.setStyle(Paint.Style.FILL_AND_STROKE);
+        canvas.drawPath(arrow, paint);
+        paint.setStyle(Paint.Style.FILL);
+        if (capsLock) canvas.drawRect(x - dp(5.5f), y + dp(9), x + dp(5.5f), y + dp(11.5f), paint);
+    }
+
+    /** The bent arrow of a return key. */
+    private void drawEnter(Canvas canvas, float x, float y) {
+        Path path = new Path();
+        path.moveTo(x + dp(9), y - dp(7));
+        path.lineTo(x + dp(9), y + dp(2));
+        path.lineTo(x - dp(8), y + dp(2));
+        path.moveTo(x - dp(3), y - dp(3));
+        path.lineTo(x - dp(8), y + dp(2));
+        path.lineTo(x - dp(3), y + dp(7));
+        stroke();
+        canvas.drawPath(path, paint);
+        paint.setStyle(Paint.Style.FILL);
+    }
+
+    private void stroke() {
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(dp(2));
+        paint.setStrokeCap(Paint.Cap.ROUND);
+        paint.setStrokeJoin(Paint.Join.ROUND);
     }
 
     /** A ":" and the toolbar's face: the key types the one to list the other. */
