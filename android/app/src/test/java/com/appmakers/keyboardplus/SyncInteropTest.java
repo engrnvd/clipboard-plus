@@ -36,6 +36,8 @@ public class SyncInteropTest {
             public void onEntry(String text, byte[] png, boolean pinned, long at) {}
 
             public void onSendAll() {}
+
+            public void onDeleted(byte[] records) {}
         });
         client.start();
         assertEquals(true, received.poll(15, TimeUnit.SECONDS));

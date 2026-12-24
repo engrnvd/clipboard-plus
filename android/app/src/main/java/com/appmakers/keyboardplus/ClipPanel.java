@@ -250,9 +250,7 @@ final class ClipPanel {
                     changed.run();
                 }), dp(context, 40), dp(context, 44));
         row.addView(Panels.button(context, "✕", theme.muted, v -> {
-            int at = store.items.indexOf(item);
-            if (at >= 0) store.remove(at);
-            store.save();
+            Sync.get(context).delete(item);
             changed.run();
         }), dp(context, 40), dp(context, 44));
         return row;

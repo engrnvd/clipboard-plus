@@ -5,6 +5,7 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
+import com.appmakers.keyboardplus.core.Deleted;
 import com.appmakers.keyboardplus.core.Dictionary;
 import com.appmakers.keyboardplus.core.EmojiSearch;
 import com.appmakers.keyboardplus.core.TextRules;
@@ -77,6 +78,21 @@ public class CoreTest {
         assertNull(TextRules.emojiQuery("10:30"));
         assertNull(TextRules.emojiQuery(":) "));
         assertNull(TextRules.emojiQuery("smile"));
+    }
+
+    @Test
+    public void deletionsCoverOnlyEarlierCopies() throws Exception {
+        byte[] text = Deleted.digest(false, "abc".getBytes("UTF-8"));
+        Deleted here = new Deleted();
+        here.add(text, 1000);
+        // The same record, after crossing to another device.
+        Deleted there = new Deleted();
+        there.decode(here.encode(1500), 9500);
+        assertTrue(there.covers(text, 9000));
+        assertTrue(!there.covers(text, 9001));
+        assertTrue(!there.covers(Deleted.digest(true, "abc".getBytes("UTF-8")), 0));
+        assertTrue(there.remove(text));
+        assertTrue(there.isEmpty());
     }
 
     @Test

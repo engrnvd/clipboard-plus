@@ -1,6 +1,7 @@
 package com.appmakers.keyboardplus;
 
 import android.content.Context;
+import com.appmakers.keyboardplus.core.Deleted;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -45,6 +46,9 @@ final class ClipStore {
     private final File file;
     private final File images;
     final List<Item> items = new ArrayList<>();
+    private final File deletedFile;
+    /** Saved in its wire form, with ages counted from the file's time. */
+    private final Deleted deleted = new Deleted();
 
     /** Shared by the keyboard and the settings screens. Use on the main thread. */
     static ClipStore get(Context context) {
@@ -55,6 +59,9 @@ final class ClipStore {
     private ClipStore(File dir) {
         file = new File(dir, "clips.json");
         images = new File(dir, "images");
+        deletedFile = new File(dir, "deleted.bin");
+        byte[] records = read(deletedFile);
+        if (records != null) deleted.decode(records, deletedFile.lastModified());
         try {
             JSONArray saved = new JSONArray(new String(readAll(file), StandardCharsets.UTF_8));
             for (int i = 0; i < saved.length(); i++) {
@@ -87,6 +94,59 @@ final class ClipStore {
         } catch (IOException e) {
             return null;
         }
+    }
+
+    private byte[] digest(Item item) {
+        byte[] content = item.image == null ? item.text.getBytes(StandardCharsets.UTF_8) : read(imageFile(item));
+        return content == null ? null : Deleted.digest(item.image != null, content);
+    }
+
+    /** The record of deletions as it goes to the PC, or null if there are none. */
+    byte[] deletions() {
+        return deleted.isEmpty() ? null : deleted.encode(System.currentTimeMillis());
+    }
+
+    private void saveDeleted() {
+        // Ages count from the file's writing, which is now.
+        try (FileOutputStream out = new FileOutputStream(deletedFile)) {
+            out.write(deleted.encode(System.currentTimeMillis()));
+        } catch (IOException ignored) {
+            // Tried again at the next change.
+        }
+    }
+
+    /** Copying something again takes back its deletion. */
+    void revive(boolean image, byte[] content) {
+        if (!deleted.isEmpty() && deleted.remove(Deleted.digest(image, content))) saveDeleted();
+    }
+
+    /** Deletes an entry here, and records it so that the PC deletes its own. */
+    void delete(Item item) {
+        int at = items.indexOf(item);
+        if (at < 0) return;
+        byte[] digest = digest(item);
+        if (digest != null) {
+            deleted.add(digest, Math.max(item.at, System.currentTimeMillis()));
+            saveDeleted();
+        }
+        remove(at);
+        save();
+    }
+
+    /** Takes in the PC's deletions and returns what they removed here. */
+    List<Item> deleteFor(byte[] records) {
+        deleted.decode(records, System.currentTimeMillis());
+        saveDeleted();
+        List<Item> removed = new ArrayList<>();
+        for (int i = items.size() - 1; i >= 0; i--) {
+            byte[] digest = digest(items.get(i));
+            if (digest != null && deleted.covers(digest, items.get(i).at)) {
+                removed.add(items.get(i));
+                remove(i);
+            }
+        }
+        if (!removed.isEmpty()) save();
+        return removed;
     }
 
     File imageFile(Item item) {
@@ -129,6 +189,9 @@ final class ClipStore {
         } else {
             name = png.length > MAX_IMAGE_BYTES ? null : imageName(png);
             if (name == null) return;
+        }
+        if (deleted.covers(Deleted.digest(png != null, png != null ? png : text.getBytes(StandardCharsets.UTF_8)), at)) {
+            return;
         }
         Item item = new Item(png == null ? text : "", png == null ? null : name, pinned, at);
         int old = find(item);
@@ -180,7 +243,7 @@ final class ClipStore {
         return item;
     }
 
-    void remove(int index) {
+    private void remove(int index) {
         Item item = items.remove(index);
         if (item.image != null) imageFile(item).delete();
     }

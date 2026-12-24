@@ -36,12 +36,22 @@ The first byte of each decrypted frame is its type:
 | 4 ping | empty. The phone sends one every 45 s and the PC answers |
 | 5 entry | one history entry: flags (1 = pinned), type 2 or 3, age (`u64`, ms since it was copied), then the text or PNG |
 | 6 ask | empty. Asks the other side to send all its entries |
+| 7 deleted | records of 40 bytes: the digest of a deleted entry, then its age (`u64`, ms since it was deleted) |
 
 Types 2 and 3 are something just copied and go on the receiver's clipboard.
 Entries do not: they are merged into the history by age. **Sync all entries**
-sends every entry, then an ask. Deletions are not synced.
+sends every entry, then an ask.
 
 Frames are limited to 12 MB (1 KB before the hello is verified).
+
+## Deleting
+
+A digest is the SHA-256 of an entry's type byte (2 or 3) followed by its content,
+that is, of the frame that copying it would send. Each side keeps its last 200
+deletions. It sends a new one at once, and all of them when a connection opens,
+so that one made out of reach still arrives. The receiver removes a matching
+entry, pinned or not, if it was copied before the deletion, and refuses it in
+later entries. Copying the same thing again forgets the deletion.
 
 ## Finding the PC again
 

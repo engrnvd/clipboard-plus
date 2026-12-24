@@ -92,6 +92,38 @@ final class Sync implements ClipboardManager.OnPrimaryClipChangedListener, SyncC
         return true;
     }
 
+    /** Deletes a history entry here and on the PC. */
+    void delete(ClipStore.Item item) {
+        ClipStore store = ClipStore.get(context);
+        // The clipboard must be read before the picture goes.
+        forget(item);
+        if (client != null) client.drop(item.image == null ? item.text : null);
+        store.delete(item);
+        sendDeletions();
+    }
+
+    /** Empties the clipboard if it still holds the entry, so that it stays deleted. */
+    private void forget(ClipStore.Item item) {
+        if (Build.VERSION.SDK_INT < 28) return;
+        try {
+            ClipData clip = clipboard.getPrimaryClip();
+            if (clip == null || clip.getItemCount() == 0) return;
+            ClipData.Item held = clip.getItemAt(0);
+            boolean same = item.image != null
+                    ? ClipProvider.uri(item.image).equals(held.getUri())
+                    : held.getText() != null && item.text.equals(held.getText().toString().replace("\r\n", "\n"));
+            if (same) clipboard.clearPrimaryClip();
+        } catch (SecurityException ignored) {
+            // Not ours to read just now.
+        }
+    }
+
+    /** The whole record each time: it is small, and the PC may have missed some. */
+    private void sendDeletions() {
+        byte[] records = ClipStore.get(context).deletions();
+        if (records != null && client != null && client.isConnected()) client.sendDeletions(records);
+    }
+
     private void sendAll() {
         if (client == null) return;
         ClipStore store = ClipStore.get(context);
@@ -133,6 +165,7 @@ final class Sync implements ClipboardManager.OnPrimaryClipChangedListener, SyncC
         if (text == null || text.length() == 0 || text.length() > ClipStore.MAX_TEXT) return;
         String value = text.toString().replace("\r\n", "\n");
         ClipStore store = ClipStore.get(context);
+        store.revive(false, value.getBytes(StandardCharsets.UTF_8));
         // Writing what the PC sent comes back here; it is already at the top.
         if (!store.items.isEmpty() && value.equals(store.items.get(0).text)) return;
         store.addText(value);
@@ -145,6 +178,7 @@ final class Sync implements ClipboardManager.OnPrimaryClipChangedListener, SyncC
             byte[] png = readPng(uri);
             if (png == null) return;
             main.post(() -> {
+                ClipStore.get(context).revive(true, png);
                 if (ClipStore.get(context).addImage(png) != null && client != null) client.sendImage(png);
                 changed();
             });
@@ -170,6 +204,7 @@ final class Sync implements ClipboardManager.OnPrimaryClipChangedListener, SyncC
     public void onText(String text) {
         main.post(() -> {
             if (text.isEmpty() || text.length() > ClipStore.MAX_TEXT) return;
+            ClipStore.get(context).revive(false, text.getBytes(StandardCharsets.UTF_8));
             ClipStore.get(context).addText(text);
             clipboard.setPrimaryClip(ClipData.newPlainText("Clipboard Plus", text));
             changed();
@@ -179,6 +214,7 @@ final class Sync implements ClipboardManager.OnPrimaryClipChangedListener, SyncC
     @Override
     public void onImage(byte[] png) {
         main.post(() -> {
+            ClipStore.get(context).revive(true, png);
             ClipStore.Item item = ClipStore.get(context).addImage(png);
             if (item == null) return;
             clipboard.setPrimaryClip(ClipData.newUri(context.getContentResolver(), "Clipboard Plus",
@@ -196,12 +232,25 @@ final class Sync implements ClipboardManager.OnPrimaryClipChangedListener, SyncC
     }
 
     @Override
+    public void onDeleted(byte[] records) {
+        main.post(() -> {
+            ClipStore store = ClipStore.get(context);
+            for (ClipStore.Item item : store.deleteFor(records)) forget(item);
+            changed();
+        });
+    }
+
+    @Override
     public void onSendAll() {
         main.post(this::sendAll);
     }
 
     @Override
     public void onConnection(boolean connected) {
-        main.post(this::changed);
+        main.post(() -> {
+            // Deletions made while out of reach.
+            if (connected) sendDeletions();
+            changed();
+        });
     }
 }

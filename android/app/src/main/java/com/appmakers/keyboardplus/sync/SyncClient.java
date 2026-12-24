@@ -33,9 +33,11 @@ public final class SyncClient {
         /** Part of the PC's history, which does not go on the clipboard. */
         void onEntry(String text, byte[] png, boolean pinned, long at);
         void onSendAll();
+        /** Entries the PC deleted: a digest and an age for each. */
+        void onDeleted(byte[] records);
     }
 
-    private static final int HELLO = 1, TEXT = 2, IMAGE = 3, PING = 4, ENTRY = 5, ASK = 6;
+    private static final int HELLO = 1, TEXT = 2, IMAGE = 3, PING = 4, ENTRY = 5, ASK = 6, DELETED = 7;
     public static final int MAX_FRAME = 12 << 20;
     private static final int OUTBOX = 20;
 
@@ -88,6 +90,35 @@ public final class SyncClient {
         queue(IMAGE, png);
     }
 
+    public void sendDeletions(byte[] records) {
+        queue(DELETED, records);
+    }
+
+    /** Takes back a text still waiting to be sent, because it was deleted. */
+    public void drop(String text) {
+        if (text == null) return;
+        byte[] body = text.getBytes(StandardCharsets.UTF_8);
+        outbox.removeIf(waiting -> waiting instanceof Copy && ((Copy) waiting).holds(TEXT, body));
+    }
+
+    /** A frame for something just copied, as opposed to a history entry read later. */
+    private static final class Copy implements Supplier<byte[]> {
+        private final byte[] frame;
+
+        Copy(byte[] frame) {
+            this.frame = frame;
+        }
+
+        @Override
+        public byte[] get() {
+            return frame;
+        }
+
+        boolean holds(int type, byte[] body) {
+            return frame[0] == type && Arrays.equals(Arrays.copyOfRange(frame, 1, frame.length), body);
+        }
+    }
+
     private void queue(int type, byte[] body) {
         if (body.length >= MAX_FRAME - 32) return;
         byte[] frame = new byte[body.length + 1];
@@ -95,7 +126,7 @@ public final class SyncClient {
         System.arraycopy(body, 0, frame, 1, body.length);
         // While out of reach, the oldest waiting copy makes way for a newer one.
         while (!connected && outbox.size() >= OUTBOX) outbox.pollFirst();
-        outbox.offerLast(() -> frame);
+        outbox.offerLast(new Copy(frame));
         kick();
     }
 
@@ -283,6 +314,7 @@ public final class SyncClient {
                 if (frame[0] == TEXT) listener.onText(new String(body, StandardCharsets.UTF_8));
                 else if (frame[0] == IMAGE) listener.onImage(body);
                 else if (frame[0] == ASK) listener.onSendAll();
+                else if (frame[0] == DELETED) listener.onDeleted(body);
                 else if (frame[0] == ENTRY && body.length >= 10) entry(body);
             }
         } finally {

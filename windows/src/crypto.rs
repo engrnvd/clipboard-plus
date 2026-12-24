@@ -30,7 +30,12 @@ fn hash_with(flags: u32, secret: &[u8], data: &[u8]) -> [u8; 32] {
         assert!(opened >= 0);
         let status = BCryptHash(
             algorithm,
-            secret.as_ptr(),
+            // An empty slice's pointer dangles, which Windows refuses.
+            if secret.is_empty() {
+                null()
+            } else {
+                secret.as_ptr()
+            },
             secret.len() as u32,
             data.as_ptr(),
             data.len() as u32,
@@ -185,6 +190,14 @@ impl Drop for Cipher {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn matches_the_published_sha256_vector() {
+        assert_eq!(
+            sha256(b"abc")[..8],
+            [0xba, 0x78, 0x16, 0xbf, 0x8f, 0x01, 0xcf, 0xea]
+        );
+    }
 
     #[test]
     fn matches_the_published_hmac_vector() {

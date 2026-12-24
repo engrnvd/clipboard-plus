@@ -1,6 +1,8 @@
 //! Clipboard sync with paired phones over the local network. See docs/sync.md.
 
 use crate::crypto::{self, Cipher};
+use crate::deleted::Digest;
+use crate::history;
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -31,6 +33,8 @@ pub const PING: u8 = 4;
 const ENTRY: u8 = 5;
 /// Asks the other side for all its entries.
 const ASK: u8 = 6;
+/// Entries that were deleted: a digest and an age for each.
+const DELETED: u8 = 7;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Content {
@@ -40,11 +44,21 @@ pub enum Content {
 }
 
 impl Content {
-    fn encode(&self) -> Option<Vec<u8>> {
-        let (kind, body) = match self {
+    fn parts(&self) -> (u8, &[u8]) {
+        match self {
             Content::Text(text) => (TEXT, text.as_bytes()),
             Content::Png(data) => (IMAGE, data.as_slice()),
-        };
+        }
+    }
+
+    /// What a deletion names the content by: the hash of its frame.
+    pub fn digest(&self) -> Digest {
+        let (kind, body) = self.parts();
+        crypto::sha256(&[&[kind], body].concat())
+    }
+
+    fn encode(&self) -> Option<Vec<u8>> {
+        let (kind, body) = self.parts();
         // Leave room for the type byte and the tag.
         (body.len() < MAX_FRAME - 32).then(|| [&[kind], body].concat())
     }
@@ -77,6 +91,17 @@ impl Entry {
     }
 }
 
+/// A frame of deletions, given as digests and the times they happened.
+fn encode_deleted(deletions: &[(Digest, u64)]) -> Vec<u8> {
+    let now = history::now();
+    let mut frame = vec![DELETED];
+    for (digest, at) in deletions {
+        frame.extend_from_slice(digest);
+        frame.extend_from_slice(&now.saturating_sub(*at).to_be_bytes());
+    }
+    frame
+}
+
 /// What a phone sent.
 #[derive(Debug, PartialEq)]
 pub enum Incoming {
@@ -85,12 +110,28 @@ pub enum Incoming {
     /// Part of its history, which does not.
     Entry(Entry),
     SendAll,
+    /// Digests of deleted entries, each with the milliseconds since.
+    Deleted(Vec<(Digest, u64)>),
 }
 
 impl Incoming {
     fn decode(frame: &[u8]) -> Option<Incoming> {
         match frame {
             [ASK] => Some(Incoming::SendAll),
+            [DELETED, records @ ..] => Some(Incoming::Deleted(
+                records
+                    .as_chunks::<40>()
+                    .0
+                    .iter()
+                    .filter_map(|record| {
+                        let (digest, age) = record.split_at(32);
+                        Some((
+                            digest.try_into().ok()?,
+                            u64::from_be_bytes(age.try_into().ok()?),
+                        ))
+                    })
+                    .collect(),
+            )),
             [ENTRY, flags, kind, rest @ ..] if rest.len() >= 8 => {
                 let (age, body) = rest.split_at(8);
                 Some(Incoming::Entry(Entry {
@@ -156,6 +197,8 @@ struct Shared {
     next_peer: u64,
     incoming: Vec<Incoming>,
     outbox: Vec<Vec<u8>>,
+    /// Told to each phone as it connects.
+    deleted: Vec<(Digest, u64)>,
 }
 
 type State = Arc<Mutex<Shared>>;
@@ -258,6 +301,21 @@ impl SyncServer {
         for peer in &shared.peers {
             // A device too far behind to take more is dropped by its writer.
             let _ = peer.queue.try_send(frame.clone());
+        }
+    }
+
+    /// Takes the record of deletions, telling connected phones about `new` ones.
+    pub fn set_deleted(&self, all: &[(Digest, u64)], new: &[(Digest, u64)]) {
+        let mut shared = lock(&self.state);
+        shared.deleted = all.to_vec();
+        // A copy still waiting for a phone must not arrive after its deletion.
+        shared
+            .outbox
+            .retain(|frame| !all.iter().any(|d| d.0 == crypto::sha256(frame)));
+        if !new.is_empty() {
+            for peer in &shared.peers {
+                let _ = peer.queue.try_send(encode_deleted(new));
+            }
         }
     }
 
@@ -417,6 +475,9 @@ fn serve(mut stream: TcpStream, state: &State, notify: &Notify) -> io::Result<()
         if shared.key != key || shared.peers.len() >= MAX_PEERS {
             return Ok(());
         }
+        if !shared.deleted.is_empty() {
+            let _ = queue.try_send(encode_deleted(&shared.deleted));
+        }
         for frame in shared.outbox.drain(..) {
             let _ = queue.try_send(frame);
         }
@@ -524,6 +585,22 @@ mod tests {
         write_frame(&mut stream, &mut send, &[ASK]).unwrap();
         let got = wait(|| Some(sync.take_incoming()).filter(|i| !i.is_empty()));
         assert_eq!(got, [Incoming::SendAll]);
+
+        // A deletion goes out at once, and again to a phone that connects later.
+        let gone = Content::Text("gone".into()).digest();
+        let at = history::now() - 1000;
+        sync.set_deleted(&[(gone, at)], &[(gone, at)]);
+        let deletion = |frame: Vec<u8>| match Incoming::decode(&frame) {
+            Some(Incoming::Deleted(records)) => {
+                assert_eq!(records.len(), 1);
+                assert_eq!(records[0].0, gone);
+                assert!(records[0].1 >= 1000);
+            }
+            other => panic!("{other:?}"),
+        };
+        deletion(read_frame(&mut stream, &mut receive, MAX_FRAME).unwrap());
+        let (mut later, _, mut theirs) = connect(sync.port, &key).unwrap();
+        deletion(read_frame(&mut later, &mut theirs, MAX_FRAME).unwrap());
 
         sync.unlink().unwrap();
         assert!(read_frame(&mut stream, &mut receive, MAX_FRAME).is_err());

@@ -1,10 +1,12 @@
 //! A plain Win32 window drawn with GDI, to keep memory low.
 
 use crate::canvas::Canvas;
+use crate::deleted::{Deleted, Digest};
 use crate::help::{self, Button};
 use crate::history::{self, History, Item, Tab};
 use crate::hotkey::Hotkey;
 use crate::picture::{self, Bitmap, Store};
+use crate::startup;
 use crate::sync::{Content, Entry, Incoming, SyncServer};
 use crate::sync_tab;
 use crate::theme::{self, Theme};
@@ -24,6 +26,9 @@ use windows_sys::{
         UI::{HiDpi::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
     },
 };
+
+/// Entries a phone deleted, and clipboard formats for what it copied.
+type Received = (Vec<Item>, Option<Vec<(u32, Vec<u8>)>>);
 
 const CLASS_NAME: PCWSTR = w!("ClipboardPlusWindow");
 const WM_APP_SHOW: u32 = WM_APP + 1;
@@ -53,6 +58,7 @@ struct App {
     history: History,
     path: PathBuf,
     images: Store,
+    deleted: Deleted,
     tab: Tab,
     /// Index into the history, not into the visible tab.
     selected: Option<usize>,
@@ -182,6 +188,54 @@ impl App {
         self.fix_selection();
     }
 
+    fn save_deleted(&self) {
+        let _ = self.deleted.save(&self.path.with_file_name("deleted.json"));
+    }
+
+    /// Passes the record of deletions on, with `new` ones to tell phones now.
+    fn share_deleted(&self, new: &[(Digest, u64)]) {
+        if let Some(sync) = &self.sync {
+            sync.set_deleted(self.deleted.list(), new);
+        }
+    }
+
+    /// Copying something again takes back its deletion.
+    fn revive(&mut self, content: &Content) {
+        if !self.deleted.list().is_empty() && self.deleted.remove(&content.digest()) {
+            self.save_deleted();
+            self.share_deleted(&[]);
+        }
+    }
+
+    /// An entry's content, as phones have it.
+    fn content_of(images: &Store, item: &Item) -> Option<Content> {
+        Some(match item.image {
+            Some(image) => Content::Png(images.png(image.id)?),
+            None => Content::Text(item.text.replace("\r\n", "\n")),
+        })
+    }
+
+    /// Removes what a phone deleted and returns it.
+    fn delete_for(&mut self, deletions: Vec<(Digest, u64)>) -> Vec<Item> {
+        let now = history::now();
+        for (digest, age) in deletions {
+            self.deleted.add(digest, now.saturating_sub(age));
+        }
+        self.save_deleted();
+        self.share_deleted(&[]);
+        let mut removed = Vec::new();
+        for index in (0..self.history.items().len()).rev() {
+            let item = &self.history.items()[index];
+            let gone = Self::content_of(&self.images, item)
+                .is_some_and(|c| self.deleted.covers(&c.digest(), item.at));
+            if gone {
+                removed.extend(self.history.remove(index));
+            }
+        }
+        self.discard(&removed);
+        removed
+    }
+
     fn capture(&mut self, grab: Grab) {
         // Adding can shift or drop items, so find the selection again by content.
         let selected = self.selected.and_then(|i| self.history.get(i)).cloned();
@@ -193,6 +247,7 @@ impl App {
                 None => return,
             },
         };
+        self.revive(&content);
         let mark = fingerprint(&content);
         if let Some(sync) = self.sync.as_ref().filter(|_| mark != self.synced) {
             sync.send(&content);
@@ -222,12 +277,14 @@ impl App {
         Some(dropped)
     }
 
-    /// Records what phones sent. Returns the clipboard formats for the newest.
-    fn receive(&mut self) -> Option<Vec<(u32, Vec<u8>)>> {
+    /// Records what phones sent. Returns what they deleted, and the clipboard
+    /// formats for the newest copy.
+    fn receive(&mut self) -> Option<Received> {
         let incoming = self.sync.as_ref()?.take_incoming();
         let selected = self.selected.and_then(|i| self.history.get(i)).cloned();
         let mut newest = None;
         let mut merged = false;
+        let mut removed = Vec::new();
         for message in incoming {
             let content = match message {
                 Incoming::Copy(content) => content,
@@ -239,7 +296,19 @@ impl App {
                     self.send_all(false);
                     continue;
                 }
+                Incoming::Deleted(deletions) => {
+                    let gone = self.delete_for(deletions);
+                    if !gone.is_empty() {
+                        merged = true;
+                        // What was to go on the clipboard may be among them.
+                        newest = None;
+                        self.synced = 0;
+                        removed.extend(gone);
+                    }
+                    continue;
+                }
             };
+            self.revive(&content);
             let mark = fingerprint(&content);
             let (item, png, dropped) = match content {
                 Content::Text(text) => {
@@ -280,11 +349,15 @@ impl App {
             self.fix_selection();
             self.save();
         }
-        newest
+        Some((removed, newest))
     }
 
     /// Adds a phone's history entry, leaving the clipboard alone.
     fn merge(&mut self, entry: Entry) -> bool {
+        let at = history::now().saturating_sub(entry.age);
+        if self.deleted.covers(&entry.content.digest(), at) {
+            return false;
+        }
         let (text, image, png) = match entry.content {
             Content::Text(text) if !text.is_empty() && text.len() <= MAX_TEXT_UNITS => {
                 (text.replace('\n', "\r\n"), None, None)
@@ -299,7 +372,7 @@ impl App {
             text,
             image,
             pinned: entry.pinned,
-            at: history::now().saturating_sub(entry.age),
+            at,
         };
         let Some(dropped) = self.history.merge(item.clone()) else {
             return false;
@@ -325,10 +398,7 @@ impl App {
         let images = std::sync::Arc::new(images);
         let now = history::now();
         let entries = items.into_iter().filter_map(move |item| {
-            let content = match item.image {
-                Some(image) => Content::Png(images.png(image.id)?),
-                None => Content::Text(item.text.replace("\r\n", "\n")),
-            };
+            let content = Self::content_of(&images, &item)?;
             Some(Entry {
                 pinned: item.pinned,
                 age: now.saturating_sub(item.at),
@@ -353,6 +423,15 @@ impl App {
             .iter()
             .position(|&i| i == index)?;
         let item = self.history.remove(index)?;
+        // Before the caller discards the picture.
+        if let Some(content) = Self::content_of(&self.images, &item) {
+            let record = (content.digest(), history::now().max(item.at));
+            self.deleted.add(record.0, record.1);
+            self.save_deleted();
+            self.share_deleted(&[record]);
+            // Copying it again is news.
+            self.synced = 0;
+        }
         let indices = self.history.indices(self.tab);
         self.selected = indices.get(position).or(indices.first()).copied();
         self.save();
@@ -379,6 +458,7 @@ fn start_sync(hwnd: HWND) {
     };
     with_app(|app| {
         app.sync = SyncServer::start(app.path.with_file_name("sync.json"), notify).ok();
+        app.share_deleted(&[]);
     });
 }
 
@@ -1311,8 +1391,13 @@ unsafe extern "system" fn window_proc(
         }
         WM_APP_SHOW => show(hwnd),
         WM_APP_SYNC => {
-            if let Some(Some(formats)) = with_app(App::receive) {
-                write_clipboard(hwnd, &formats);
+            if let Some(Some((removed, formats))) = with_app(App::receive) {
+                for item in &removed {
+                    clear_clipboard_if(hwnd, item);
+                }
+                if let Some(formats) = formats {
+                    write_clipboard(hwnd, &formats);
+                }
             }
             InvalidateRect(hwnd, null(), 0);
         }
@@ -1405,11 +1490,12 @@ pub fn run() {
     unsafe {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 
+        let background = std::env::args().any(|arg| arg == startup::BACKGROUND);
         // A second launch just opens the running instance.
         CreateMutexW(null(), 0, w!("ClipboardPlusSingleInstance"));
         if GetLastError() == ERROR_ALREADY_EXISTS {
             let running = FindWindowW(CLASS_NAME, null());
-            if !running.is_null() {
+            if !running.is_null() && !background {
                 AllowSetForegroundWindow(ASFW_ANY);
                 PostMessageW(running, WM_APP_SHOW, 0, 0);
             }
@@ -1418,6 +1504,8 @@ pub fn run() {
 
         let path = history_path();
         let history = History::load(&path);
+        let deleted = Deleted::load(&path.with_file_name("deleted.json"));
+        startup::register();
         let images = Store::new(path.with_file_name("images"));
         let hotkey_path = path.with_file_name("hotkey.json");
         let hotkey = Hotkey::load(&hotkey_path);
@@ -1426,6 +1514,7 @@ pub fn run() {
                 history,
                 path,
                 images,
+                deleted,
                 tab: Tab::Recent,
                 selected: None,
                 scroll: 0,
@@ -1487,7 +1576,9 @@ pub fn run() {
         if with_app(|app| app.path.with_file_name("sync.json").exists()) == Some(true) {
             start_sync(hwnd);
         }
-        show(hwnd);
+        if !background {
+            show(hwnd);
+        }
 
         let mut message: MSG = zeroed();
         while GetMessageW(&mut message, null_mut(), 0, 0) > 0 {
