@@ -29,13 +29,23 @@ public final class Language {
         }
     }
 
+    /** Whether keys are marked with their own alternatives, not the Latin symbols. */
+    boolean letterHints() {
+        return code.equals("ur");
+    }
+
     boolean hasCapitals() {
         return shifted == null;
     }
 
     /** The letters used to guess spelling corrections. */
     public String alphabet() {
-        return (String.join("", rows) + (shifted == null ? "'" : String.join("", shifted))).replace(" ", "");
+        String letters = String.join("", rows) + (shifted == null ? "'" : String.join("", shifted));
+        // Urdu has many letters only on long-press.
+        if (letterHints()) {
+            for (String more : accents.values()) letters += more.replaceAll("[^\\p{L}]", "");
+        }
+        return letters.replace(" ", "");
     }
 
     private static final String[] QWERTY = {"q w e r t y u i o p", "a s d f g h j k l", "z x c v b n m"};
@@ -44,8 +54,12 @@ public final class Language {
         new Language("en", "English", ",", ".", QWERTY, null,
                 "e:èéêë a:àáâäæ i:ìíîï o:òóôöœ u:ùúûü c:ç n:ñ"),
         new Language("ur", "اردو", "،", "۔",
-                new String[] {"ق و ع ر ت ے ء ی ہ پ", "ا س د ف گ ح ج ک ل", "ز ش چ ط ب ن م"}, new String[0],
-                "ا:آأ ر:ڑ ت:ٹۃة د:ڈذ ن:ں ہ:ھۂ س:صث ز:ذضظژ ک:خ ع:غ ی:ئ و:ؤ ح:خ ج:جھ ء:أئؤ"),
+                new String[] {"ق و ع ر ت ے ء ی ہ پ", "ا س د ف گ ھ ج ک ل", "؛ \u0650 ز ش چ ط ب ن م"},
+                new String[0],
+                // The first of each is printed on the key.
+                "ق:۱ و:ؤ۲ ع:غ۳ ر:ڑ۴ ت:ٹ۵ۃة ے:۶ۓ ء:۷أإ ی:ئ۸ ہ:ۃ۹ۂ پ:۰ "
+                        + "ا:آأ س:صث د:ڈ ف:\" گ:' ھ:ح ج:خ ک:ض ل:@ "
+                        + "؛:: \u0650:\u064F\u064E\u0651\u0652\u0670\u064B ز:ذ ش:ژ چ:( ط:ظض ب:ث ن:ں م:)"),
         new Language("hi", "हिन्दी", ",", "।",
                 new String[] {"ौ ै ा ी ू ब ह ग द ज ड", "ो े ् ि ु प र क त च ट", "ं म न व ल स य"},
                 new String[] {"औ ऐ आ ई ऊ भ ङ घ ध झ ढ", "ओ ए अ इ उ फ ऱ ख थ छ ठ", "ँ ण ऩ ळ श ष य़"},

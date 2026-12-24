@@ -152,8 +152,8 @@ final class KeyboardView extends View {
         bottom.add(TEXT, language.comma, 1);
         bottom.add(SPACE, spaceLabel, Prefs.is(prefs, Prefs.EMOJI_KEY) ? 4.3f : 5.3f);
         Key period = bottom.add(TEXT, language.period, 1);
-        period.alternates = language.code.equals("ur") ? "؟!،؛:" : ",?!;:'\"";
-        period.hint = ",!?";
+        period.alternates = language.code.equals("ur") ? "؟!-،؛:" : ",?!;:'\"";
+        period.hint = language.code.equals("ur") ? "؟!-" : ",!?";
         bottom.add(ENTER, enterLabel, 1.6f);
         rows.add(bottom);
 
@@ -175,12 +175,21 @@ final class KeyboardView extends View {
         boolean hints = Prefs.is(prefs, Prefs.HINTS);
         for (int r = 0; r < 3; r++) {
             Row row = new Row(height);
-            if (r == 2) row.add(SHIFT, capsLock ? "⇪" : "⇧", 1.4f);
+            // Urdu has no second layer, so the space goes to letters.
+            if (r == 2 && !language.letterHints()) row.add(SHIFT, capsLock ? "⇪" : "⇧", 1.4f);
             String[] keys = layer[r].split(" ");
             for (int i = 0; i < keys.length; i++) {
                 String letter = keys[i];
                 if (language.hasCapitals() && shift) letter = letter.toUpperCase();
                 Key key = row.add(TEXT, letter, 1);
+                if (language.letterHints()) {
+                    String more = language.accents.get(keys[i]);
+                    if (more != null) {
+                        key.alternates = more;
+                        if (hints) key.hint = more.substring(0, more.offsetByCodePoints(0, 1));
+                    }
+                    continue;
+                }
                 if (Prefs.is(prefs, Prefs.ACCENTS)) {
                     String accents = language.accents.get(keys[i]);
                     if (accents != null) {
