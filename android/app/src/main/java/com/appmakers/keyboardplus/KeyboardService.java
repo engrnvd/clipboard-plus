@@ -5,6 +5,7 @@ import android.content.ClipDescription;
 import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.res.Configuration;
 import android.content.res.Resources;
 import android.graphics.Point;
 import android.inputmethodservice.InputMethodService;
@@ -19,6 +20,7 @@ import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
@@ -137,6 +139,17 @@ public final class KeyboardService extends InputMethodService implements Keyboar
         return root;
     }
 
+    /** The system's back and switcher buttons must be dark on a light keyboard. */
+    private void tintNavigationButtons() {
+        if (Build.VERSION.SDK_INT < 30 || getWindow().getWindow() == null) return;
+        WindowInsetsController bars = getWindow().getWindow().getInsetsController();
+        if (bars == null) return;
+        boolean night = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+                == Configuration.UI_MODE_NIGHT_YES;
+        int light = WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+        bars.setSystemBarsAppearance(night ? 0 : light, light);
+    }
+
     /** Pads the keyboard by however much of it the navigation buttons would cover. */
     private void clearNavigationBar(View view) {
         if (!view.isAttachedToWindow() || view.getHeight() == 0) return;
@@ -214,6 +227,7 @@ public final class KeyboardService extends InputMethodService implements Keyboar
 
     @Override
     public void onStartInputView(EditorInfo info, boolean restarting) {
+        tintNavigationButtons();
         super.onStartInputView(info, restarting);
         closePanel();
         configure();
