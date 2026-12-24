@@ -22,7 +22,6 @@ final class Panels {
         void onEmoji(String emoji);
         void onEmojiSearch();
         void onDelete();
-        void onClosePanel();
         void onSyncAll();
     }
 
@@ -46,8 +45,6 @@ final class Panels {
 
     static LinearLayout footer(Context context, int ink, Listener listener) {
         LinearLayout bar = new LinearLayout(context);
-        bar.addView(button(context, "ABC", ink, v -> listener.onClosePanel()),
-                new LinearLayout.LayoutParams(dp(context, 72), ViewGroup.LayoutParams.MATCH_PARENT));
         bar.addView(new View(context), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1));
         bar.addView(button(context, "⌫", ink, v -> listener.onDelete()),
                 new LinearLayout.LayoutParams(dp(context, 72), ViewGroup.LayoutParams.MATCH_PARENT));

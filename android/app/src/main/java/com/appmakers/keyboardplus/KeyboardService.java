@@ -71,6 +71,7 @@ public final class KeyboardService extends InputMethodService implements Keyboar
     /** The emoji in the row that stands in for the suggestions. */
     private List<String> rowShown = new ArrayList<>();
     private ImageView clipboardTool, emojiTool;
+    private TextView lettersTool;
     /** The suggestions, or the emoji standing in for them; hidden under a panel. */
     private View suggestionRow;
 
@@ -107,6 +108,10 @@ public final class KeyboardService extends InputMethodService implements Keyboar
 
         toolbar = new LinearLayout(this);
         toolbar.setPadding(dp(3), dp(5), dp(3), dp(1));
+        lettersTool = Panels.button(this, "ABC", palette.ink, v -> closePanel());
+        lettersTool.setContentDescription("Letters");
+        addCell(toolbar, lettersTool);
+        mark(lettersTool, true, palette.ink);
         clipboardTool = addTool(toolbar, R.drawable.ic_clipboard, "Clipboard", v -> toggle(CLIPBOARD));
         emojiTool = addTool(toolbar, R.drawable.ic_emoji, "Emoji", v -> toggle(EMOJI));
         addTool(toolbar, R.drawable.ic_settings, "Settings", v -> open(SettingsActivity.class));
@@ -227,23 +232,30 @@ public final class KeyboardService extends InputMethodService implements Keyboar
         tool.setContentDescription(name);
         tool.setOnClickListener(click);
         mark(tool, false, palette.ink);
-        LinearLayout.LayoutParams cell = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1);
-        cell.setMargins(dp(3), 0, dp(3), 0);
-        bar.addView(tool, cell);
+        addCell(bar, tool);
         return tool;
     }
 
+    private void addCell(LinearLayout bar, View tool) {
+        LinearLayout.LayoutParams cell = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1);
+        cell.setMargins(dp(3), 0, dp(3), 0);
+        bar.addView(tool, cell);
+    }
+
     /** Draws a toolbar button, filled in while its panel is open. */
-    private void mark(ImageView tool, boolean open, int icon) {
+    private void mark(View tool, boolean open, int icon) {
         GradientDrawable face = new GradientDrawable();
         face.setColor(open ? palette.accent : palette.special);
         face.setCornerRadius(dp(8));
         tool.setBackground(new RippleDrawable(ColorStateList.valueOf(palette.pressed), face, null));
-        tool.setImageTintList(ColorStateList.valueOf(open ? palette.onAccent : icon));
+        int ink = open ? palette.onAccent : icon;
+        if (tool instanceof ImageView) ((ImageView) tool).setImageTintList(ColorStateList.valueOf(ink));
+        else ((TextView) tool).setTextColor(ink);
     }
 
     private void markTools() {
         Object shown = panel == null ? null : panel.getTag();
+        mark(lettersTool, shown == null, palette.ink);
         mark(clipboardTool, CLIPBOARD.equals(shown), palette.ink);
         mark(emojiTool, EMOJI.equals(shown), palette.ink);
     }
@@ -804,10 +816,5 @@ public final class KeyboardService extends InputMethodService implements Keyboar
     @Override
     public void onDelete() {
         sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL);
-    }
-
-    @Override
-    public void onClosePanel() {
-        closePanel();
     }
 }
