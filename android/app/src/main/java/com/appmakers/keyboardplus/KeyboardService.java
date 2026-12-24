@@ -107,7 +107,6 @@ public final class KeyboardService extends InputMethodService implements Keyboar
         toolbar.setPadding(dp(3), dp(5), dp(3), dp(1));
         clipboardTool = addTool(toolbar, R.drawable.ic_clipboard, "Clipboard", v -> toggle(CLIPBOARD));
         emojiTool = addTool(toolbar, R.drawable.ic_emoji, "Emoji", v -> toggle(EMOJI));
-        addTool(toolbar, R.drawable.ic_language, "Next language", v -> onSwitchLanguage(1));
         addTool(toolbar, R.drawable.ic_settings, "Settings", v -> open(SettingsActivity.class));
         searchBar = new LinearLayout(this);
         searchLabel = Panels.button(this, "", palette.ink, null);
