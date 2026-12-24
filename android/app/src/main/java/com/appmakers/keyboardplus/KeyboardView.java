@@ -311,12 +311,16 @@ final class KeyboardView extends View {
         paint.setStyle(Paint.Style.FILL);
     }
 
-    /** The toolbar's face, so that the two match. */
+    /** A ":" and the toolbar's face: the key types the one to list the other. */
     private void drawEmojiIcon(Canvas canvas, float x, float y) {
         Drawable icon = getContext().getDrawable(R.drawable.ic_emoji);
-        int half = icon.getIntrinsicWidth() / 2;
+        int size = (int) dp(22);
+        float colon = paint.measureText(":"), gap = dp(1);
+        float left = x - (colon + gap + size) / 2;
+        drawCentered(canvas, ":", left + colon / 2, y);
+        int start = (int) (left + colon + gap), top = (int) y - size / 2;
         icon.setTint(palette.ink);
-        icon.setBounds((int) x - half, (int) y - half, (int) x + half, (int) y + half);
+        icon.setBounds(start, top, start + size, top + size);
         icon.draw(canvas);
     }
 
