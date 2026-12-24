@@ -32,6 +32,10 @@ public class SyncInteropTest {
             public void onConnection(boolean connected) {
                 received.add(connected);
             }
+
+            public void onEntry(String text, byte[] png, boolean pinned, long at) {}
+
+            public void onSendAll() {}
         });
         client.start();
         assertEquals(true, received.poll(15, TimeUnit.SECONDS));

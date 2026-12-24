@@ -27,6 +27,10 @@ pub const HELLO: u8 = 1;
 const TEXT: u8 = 2;
 const IMAGE: u8 = 3;
 pub const PING: u8 = 4;
+/// One history entry, sent when everything is synced on demand.
+const ENTRY: u8 = 5;
+/// Asks the other side for all its entries.
+const ASK: u8 = 6;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Content {
@@ -50,6 +54,52 @@ impl Content {
             (&TEXT, body) => String::from_utf8(body.to_vec()).ok().map(Content::Text),
             (&IMAGE, body) => Some(Content::Png(body.to_vec())),
             _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Entry {
+    pub pinned: bool,
+    /// Milliseconds since it was copied. An age, not a time, so that the two
+    /// devices' clocks need not agree.
+    pub age: u64,
+    pub content: Content,
+}
+
+impl Entry {
+    fn encode(&self) -> Option<Vec<u8>> {
+        let content = self.content.encode()?;
+        let (&kind, body) = content.split_first()?;
+        let head = [ENTRY, u8::from(self.pinned), kind];
+        (content.len() < MAX_FRAME - 48)
+            .then(|| [&head[..], &self.age.to_be_bytes(), body].concat())
+    }
+}
+
+/// What a phone sent.
+#[derive(Debug, PartialEq)]
+pub enum Incoming {
+    /// Something just copied, which goes on the clipboard.
+    Copy(Content),
+    /// Part of its history, which does not.
+    Entry(Entry),
+    SendAll,
+}
+
+impl Incoming {
+    fn decode(frame: &[u8]) -> Option<Incoming> {
+        match frame {
+            [ASK] => Some(Incoming::SendAll),
+            [ENTRY, flags, kind, rest @ ..] if rest.len() >= 8 => {
+                let (age, body) = rest.split_at(8);
+                Some(Incoming::Entry(Entry {
+                    pinned: flags & 1 != 0,
+                    age: u64::from_be_bytes(age.try_into().ok()?),
+                    content: Content::decode(&[&[*kind], body].concat())?,
+                }))
+            }
+            _ => Content::decode(frame).map(Incoming::Copy),
         }
     }
 }
@@ -104,7 +154,7 @@ struct Shared {
     key: [u8; 32],
     peers: Vec<Peer>,
     next_peer: u64,
-    incoming: Vec<Content>,
+    incoming: Vec<Incoming>,
     outbox: Vec<Vec<u8>>,
 }
 
@@ -211,7 +261,28 @@ impl SyncServer {
         }
     }
 
-    pub fn take_incoming(&self) -> Vec<Content> {
+    /// Sends history entries to every connected phone, and with `ask` requests
+    /// theirs. Works on its own thread, reading entries as it goes.
+    pub fn send_all<I>(&self, entries: I, ask: bool)
+    where
+        I: Iterator<Item = Entry> + Clone + Send + 'static,
+    {
+        for peer in &lock(&self.state).peers {
+            let (queue, entries) = (peer.queue.clone(), entries.clone());
+            let _ = thread::Builder::new().stack_size(64 << 10).spawn(move || {
+                for frame in entries.filter_map(|e| e.encode()) {
+                    if queue.send(frame).is_err() {
+                        return;
+                    }
+                }
+                if ask {
+                    let _ = queue.send(vec![ASK]);
+                }
+            });
+        }
+    }
+
+    pub fn take_incoming(&self) -> Vec<Incoming> {
         std::mem::take(&mut lock(&self.state).incoming)
     }
 
@@ -366,8 +437,8 @@ fn serve(mut stream: TcpStream, state: &State, notify: &Notify) -> io::Result<()
     while let Ok(frame) = read_frame(&mut stream, &mut receive, MAX_FRAME) {
         if frame.first() == Some(&PING) {
             let _ = queue.try_send(vec![PING]);
-        } else if let Some(content) = Content::decode(&frame) {
-            lock(state).incoming.push(content);
+        } else if let Some(incoming) = Incoming::decode(&frame) {
+            lock(state).incoming.push(incoming);
             notify();
         }
     }
@@ -430,7 +501,29 @@ mod tests {
 
         write_frame(&mut stream, &mut send, b"\x02from the phone").unwrap();
         let got = wait(|| Some(sync.take_incoming()).filter(|i| !i.is_empty()));
-        assert_eq!(got, [Content::Text("from the phone".into())]);
+        assert_eq!(
+            got,
+            [Incoming::Copy(Content::Text("from the phone".into()))]
+        );
+
+        // Everything on demand: more entries than the live queue holds.
+        let entry = |n: u64| Entry {
+            pinned: n % 2 == 0,
+            age: n,
+            content: Content::Text(n.to_string()),
+        };
+        sync.send_all((0..50).map(entry), true);
+        for n in 0..50 {
+            let frame = read_frame(&mut stream, &mut receive, MAX_FRAME).unwrap();
+            assert_eq!(Incoming::decode(&frame), Some(Incoming::Entry(entry(n))));
+        }
+        assert_eq!(
+            read_frame(&mut stream, &mut receive, MAX_FRAME).unwrap(),
+            [ASK]
+        );
+        write_frame(&mut stream, &mut send, &[ASK]).unwrap();
+        let got = wait(|| Some(sync.take_incoming()).filter(|i| !i.is_empty()));
+        assert_eq!(got, [Incoming::SendAll]);
 
         sync.unlink().unwrap();
         assert!(read_frame(&mut stream, &mut receive, MAX_FRAME).is_err());

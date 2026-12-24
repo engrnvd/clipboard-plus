@@ -27,6 +27,7 @@ final class Panels {
         void onEmoji(String emoji);
         void onDelete();
         void onClosePanel();
+        void onSyncAll();
     }
 
     private Panels() {}
@@ -47,11 +48,14 @@ final class Panels {
         return view;
     }
 
-    private static LinearLayout footer(Context context, Palette palette, Listener listener) {
+    private static LinearLayout footer(Context context, Palette palette, Listener listener, boolean sync) {
         LinearLayout bar = new LinearLayout(context);
         bar.addView(button(context, "ABC", palette.ink, v -> listener.onClosePanel()),
                 new LinearLayout.LayoutParams(dp(context, 72), ViewGroup.LayoutParams.MATCH_PARENT));
-        bar.addView(new View(context), new LinearLayout.LayoutParams(0, 1, 1));
+        View middle = sync
+                ? button(context, "⇄ Sync all", palette.accent, v -> listener.onSyncAll())
+                : new View(context);
+        bar.addView(middle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1));
         bar.addView(button(context, "⌫", palette.ink, v -> listener.onDelete()),
                 new LinearLayout.LayoutParams(dp(context, 72), ViewGroup.LayoutParams.MATCH_PARENT));
         return bar;
@@ -129,7 +133,7 @@ final class Panels {
         list.setEmptyView(empty);
         panel.addView(list, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         panel.addView(empty, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
-        panel.addView(footer(context, palette, listener), ViewGroup.LayoutParams.MATCH_PARENT, dp(context, 44));
+        panel.addView(footer(context, palette, listener, true), ViewGroup.LayoutParams.MATCH_PARENT, dp(context, 44));
         return panel;
     }
 
@@ -205,7 +209,7 @@ final class Panels {
 
         panel.addView(scroll, ViewGroup.LayoutParams.MATCH_PARENT, dp(context, 40));
         panel.addView(grid, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
-        panel.addView(footer(context, palette, listener), ViewGroup.LayoutParams.MATCH_PARENT, dp(context, 44));
+        panel.addView(footer(context, palette, listener, false), ViewGroup.LayoutParams.MATCH_PARENT, dp(context, 44));
         return panel;
     }
 }

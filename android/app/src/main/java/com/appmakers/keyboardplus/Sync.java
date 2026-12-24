@@ -14,8 +14,10 @@ import android.os.Looper;
 import com.appmakers.keyboardplus.sync.PairInfo;
 import com.appmakers.keyboardplus.sync.SyncClient;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 
 /**
  * Connects the system clipboard, the history and the paired PC. It lives as long
@@ -80,6 +82,25 @@ final class Sync implements ClipboardManager.OnPrimaryClipChangedListener, SyncC
 
     void kick() {
         if (client != null && !client.isConnected()) client.kick();
+    }
+
+    /** Exchanges both histories. False if the PC is not connected. */
+    boolean syncAll() {
+        if (!isConnected()) return false;
+        sendAll();
+        client.askForEntries();
+        return true;
+    }
+
+    private void sendAll() {
+        if (client == null) return;
+        ClipStore store = ClipStore.get(context);
+        for (ClipStore.Item item : store.items) {
+            String text = item.text;
+            File image = item.image == null ? null : store.imageFile(item);
+            client.sendEntry(() -> image == null ? text.getBytes(StandardCharsets.UTF_8) : ClipStore.read(image),
+                    image != null, item.pinned, item.at);
+        }
     }
 
     private void changed() {
@@ -164,6 +185,19 @@ final class Sync implements ClipboardManager.OnPrimaryClipChangedListener, SyncC
                     ClipProvider.uri(item.image)));
             changed();
         });
+    }
+
+    @Override
+    public void onEntry(String text, byte[] png, boolean pinned, long at) {
+        main.post(() -> {
+            ClipStore.get(context).merge(text, png, pinned, at);
+            changed();
+        });
+    }
+
+    @Override
+    public void onSendAll() {
+        main.post(this::sendAll);
     }
 
     @Override

@@ -1,7 +1,11 @@
 //! Clipboard history, independent of any platform or UI.
 
 use serde::{Deserialize, Serialize};
-use std::{fs, io, path::Path};
+use std::{
+    fs, io,
+    path::Path,
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 /// Unpinned items beyond this are dropped, oldest first. Pinned items are never dropped.
 pub const MAX_RECENT: usize = 20;
@@ -22,6 +26,19 @@ pub struct Item {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image: Option<Image>,
     pub pinned: bool,
+    /// When it was copied, in milliseconds since 1970, to order entries from two devices.
+    #[serde(default)]
+    pub at: u64,
+}
+
+/// The time now, as `Item::at` counts it.
+pub fn now() -> u64 {
+    millis(SystemTime::now())
+}
+
+fn millis(time: SystemTime) -> u64 {
+    time.duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
 }
 
 impl Item {
@@ -50,6 +67,18 @@ impl Tab {
     }
 }
 
+/// Histories saved before entries had times get them from the file's age.
+fn date(items: &mut [Item], path: &Path) {
+    let saved = fs::metadata(path)
+        .and_then(|m| m.modified())
+        .map_or(0, millis);
+    for (place, item) in items.iter_mut().enumerate() {
+        if item.at == 0 {
+            item.at = saved.saturating_sub(place as u64 * 1000);
+        }
+    }
+}
+
 /// Newest item first.
 #[derive(Debug, Default)]
 pub struct History {
@@ -63,8 +92,11 @@ impl History {
         let Ok(bytes) = fs::read(path) else {
             return History::default();
         };
-        match serde_json::from_slice(&bytes) {
-            Ok(items) => History { items },
+        match serde_json::from_slice::<Vec<Item>>(&bytes) {
+            Ok(mut items) => {
+                date(&mut items, path);
+                History { items }
+            }
             Err(_) => {
                 let _ = fs::rename(path, path.with_extension("json.bad"));
                 History::default()
@@ -79,6 +111,10 @@ impl History {
         let tmp = path.with_extension("json.tmp");
         fs::write(&tmp, serde_json::to_vec(&self.items)?)?;
         fs::rename(tmp, path)
+    }
+
+    pub fn items(&self) -> &[Item] {
+        &self.items
     }
 
     pub fn get(&self, index: usize) -> Option<&Item> {
@@ -106,6 +142,7 @@ impl History {
             text,
             image: None,
             pinned: false,
+            at: now(),
         })
     }
 
@@ -115,6 +152,7 @@ impl History {
             text: String::new(),
             image: Some(image),
             pinned: false,
+            at: now(),
         })
     }
 
@@ -123,6 +161,24 @@ impl History {
             return None;
         }
         self.items.insert(0, new);
+        Some(self.trim())
+    }
+
+    /// Takes in an entry from another device, in its place by time. Returns None
+    /// if nothing changed, and otherwise what dropped off the end, which may be
+    /// the new entry itself.
+    pub fn merge(&mut self, new: Item) -> Option<Vec<Item>> {
+        if let Some(index) = self.position(&new) {
+            let pin = new.pinned && !self.items[index].pinned;
+            self.items[index].pinned |= new.pinned;
+            return pin.then(Vec::new);
+        }
+        let index = self.items.iter().position(|item| item.at < new.at);
+        self.items.insert(index.unwrap_or(self.items.len()), new);
+        Some(self.trim())
+    }
+
+    fn trim(&mut self) -> Vec<Item> {
         let mut recent = 0;
         let mut dropped = Vec::new();
         self.items.retain(|item| {
@@ -133,7 +189,7 @@ impl History {
             }
             keep
         });
-        Some(dropped)
+        dropped
     }
 
     pub fn set_pinned(&mut self, index: usize, pinned: bool) {
@@ -171,6 +227,30 @@ mod tests {
         assert!(history.add_text("a".into()).is_none());
         assert!(history.add_text(String::new()).is_none());
         assert_eq!(texts(&history, Tab::Recent), ["b", "a"]);
+    }
+
+    #[test]
+    fn merges_another_history_by_time() {
+        let item = |text: &str, pinned, at| Item {
+            text: text.into(),
+            image: None,
+            pinned,
+            at,
+        };
+        let mut history = History::default();
+        history.merge(item("old", false, 10));
+        history.merge(item("new", false, 30));
+        history.merge(item("middle", false, 20));
+        assert_eq!(texts(&history, Tab::Recent), ["new", "middle", "old"]);
+        assert_eq!(history.merge(item("old", false, 40)), None);
+        assert_eq!(history.merge(item("old", true, 40)), Some(vec![]));
+        assert_eq!(texts(&history, Tab::Pinned), ["old"]);
+        for n in 0..MAX_RECENT as u64 {
+            history.merge(item(&n.to_string(), false, 100 + n));
+        }
+        // Older than everything in a full list, so it does not get in.
+        let stale = item("stale", false, 1);
+        assert_eq!(history.merge(stale.clone()), Some(vec![stale]));
     }
 
     #[test]

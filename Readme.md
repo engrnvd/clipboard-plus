@@ -49,7 +49,11 @@ The window stays open on this tab when you click elsewhere.
    private networks.
 3. In Keyboard Plus, choose **Scan the PC's code**.
 
-Copies then appear on both devices. They go straight from one to the other,
+Copies then appear on both devices. **Sync all entries** (on the Sync tab, in
+Keyboard Plus, or in its clipboard panel) exchanges both histories on demand.
+It adds missing entries and pins, keeps the 20 newest unpinned, and leaves the
+clipboard alone. Deleting is not synced, so an entry deleted on one device comes
+back if the other still has it. They go straight from one to the other,
 encrypted, with no server, so both must be on the same network. The phone syncs
 only while Keyboard Plus is the selected keyboard, because Android lets only the
 keyboard read the clipboard in the background. Anyone who scans the code can

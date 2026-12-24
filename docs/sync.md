@@ -34,6 +34,12 @@ The first byte of each decrypted frame is its type:
 | 2 text | UTF-8 with `\n` line endings |
 | 3 image | PNG |
 | 4 ping | empty. The phone sends one every 45 s and the PC answers |
+| 5 entry | one history entry: flags (1 = pinned), type 2 or 3, age (`u64`, ms since it was copied), then the text or PNG |
+| 6 ask | empty. Asks the other side to send all its entries |
+
+Types 2 and 3 are something just copied and go on the receiver's clipboard.
+Entries do not: they are merged into the history by age. **Sync all entries**
+sends every entry, then an ask. Deletions are not synced.
 
 Frames are limited to 12 MB (1 KB before the hello is verified).
 

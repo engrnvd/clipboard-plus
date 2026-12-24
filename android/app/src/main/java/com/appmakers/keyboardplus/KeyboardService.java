@@ -559,6 +559,12 @@ public final class KeyboardService extends InputMethodService implements Keyboar
     }
 
     @Override
+    public void onSyncAll() {
+        String result = sync.syncAll() ? "Syncing all entries" : "Not connected to the PC";
+        Toast.makeText(this, result, Toast.LENGTH_SHORT).show();
+    }
+
+    @Override
     public void onPaste(ClipStore.Item item) {
         InputConnection input = getCurrentInputConnection();
         if (input == null) return;

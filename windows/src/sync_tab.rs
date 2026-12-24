@@ -10,6 +10,25 @@ pub struct State {
     /// None when listening could not be started.
     pub uri: Option<String>,
     pub devices: Vec<String>,
+    /// Whether everything has been sent since the tab was opened.
+    pub sent: bool,
+}
+
+fn sync_area(client: RECT, s: &dyn Fn(i32) -> i32) -> RECT {
+    let below = unlink_area(client, s);
+    RECT {
+        top: below.top - s(44),
+        bottom: below.bottom - s(44),
+        ..below
+    }
+}
+
+fn inside(area: RECT, x: i32, y: i32) -> bool {
+    (area.left..area.right).contains(&x) && (area.top..area.bottom).contains(&y)
+}
+
+pub fn sync_at(client: RECT, s: &dyn Fn(i32) -> i32, x: i32, y: i32) -> bool {
+    inside(sync_area(client, s), x, y)
 }
 
 fn unlink_area(client: RECT, s: &dyn Fn(i32) -> i32) -> RECT {
@@ -22,8 +41,7 @@ fn unlink_area(client: RECT, s: &dyn Fn(i32) -> i32) -> RECT {
 }
 
 pub fn unlink_at(client: RECT, s: &dyn Fn(i32) -> i32, x: i32, y: i32) -> bool {
-    let area = unlink_area(client, s);
-    (area.left..area.right).contains(&x) && (area.top..area.bottom).contains(&y)
+    inside(unlink_area(client, s), x, y)
 }
 
 fn draw_code(canvas: &mut Canvas, uri: &str, area: RECT) {
@@ -84,7 +102,7 @@ pub fn draw(
     );
     select(font);
 
-    let side = s(300).min(client.bottom - top - s(200)).max(s(120));
+    let side = s(300).min(client.bottom - top - s(244)).max(s(120));
     let code = RECT {
         left: (client.right - side) / 2,
         top: top + s(40),
@@ -122,6 +140,23 @@ pub fn draw(
         wide(below + s(28), s(64)),
         theme.muted,
         center,
+    );
+
+    let button = sync_area(client, s);
+    canvas.fill(button, s(8), theme.track);
+    canvas.text(
+        if state.sent {
+            "Sync started ✓"
+        } else {
+            "Sync all entries"
+        },
+        button,
+        if state.devices.is_empty() {
+            theme.muted
+        } else {
+            theme.accent
+        },
+        DT_CENTER | DT_VCENTER | DT_SINGLELINE,
     );
 
     let button = unlink_area(client, s);

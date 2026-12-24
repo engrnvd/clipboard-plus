@@ -9,12 +9,14 @@ import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.Toast;
 import android.widget.TextView;
 
 /** Setting the keyboard up and pairing it with a PC. */
 public final class MainActivity extends Screen {
     private TextView status;
     private Button unpair;
+    private Button syncAll;
 
     @Override
     protected void onCreate(Bundle saved) {
@@ -31,6 +33,10 @@ public final class MainActivity extends Screen {
         label(column, "On your PC open Clipboard Plus, go to the Sync tab and scan the code. "
                 + "Both must be on the same network. Sync works while Keyboard Plus is your selected keyboard.", 14);
         button(column, "3. Scan the PC's code", v -> startActivity(new Intent(this, ScanActivity.class)));
+        syncAll = button(column, "Sync all entries", v -> {
+            String result = Sync.get(this).syncAll() ? "Syncing all entries" : "Not connected to the PC";
+            Toast.makeText(this, result, Toast.LENGTH_SHORT).show();
+        });
         unpair = button(column, "Unpair", v -> new AlertDialog.Builder(this)
                 .setMessage("Stop syncing with this PC?")
                 .setPositiveButton("Unpair", (dialog, which) -> Sync.get(this).pair(null))
@@ -48,6 +54,7 @@ public final class MainActivity extends Screen {
         Sync sync = Sync.get(this);
         status.setText(sync.status());
         unpair.setEnabled(sync.isPaired());
+        syncAll.setEnabled(sync.isConnected());
     }
 
     private final Runnable watch = new Runnable() {

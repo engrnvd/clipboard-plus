@@ -18,6 +18,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.LinkedBlockingDeque;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 import javax.crypto.Cipher;
 import javax.crypto.Mac;
 import javax.crypto.spec.GCMParameterSpec;
@@ -29,16 +30,19 @@ public final class SyncClient {
         void onText(String text);
         void onImage(byte[] png);
         void onConnection(boolean connected);
+        /** Part of the PC's history, which does not go on the clipboard. */
+        void onEntry(String text, byte[] png, boolean pinned, long at);
+        void onSendAll();
     }
 
-    private static final int HELLO = 1, TEXT = 2, IMAGE = 3, PING = 4;
+    private static final int HELLO = 1, TEXT = 2, IMAGE = 3, PING = 4, ENTRY = 5, ASK = 6;
     public static final int MAX_FRAME = 12 << 20;
     private static final int OUTBOX = 20;
 
     private final PairInfo pair;
     private final String deviceName;
     private final Listener listener;
-    private final LinkedBlockingDeque<byte[]> outbox = new LinkedBlockingDeque<>(OUTBOX);
+    private final LinkedBlockingDeque<Supplier<byte[]>> outbox = new LinkedBlockingDeque<>();
     private final Object wake = new Object();
     private boolean kicked;
     private volatile boolean stopped;
@@ -89,8 +93,26 @@ public final class SyncClient {
         byte[] frame = new byte[body.length + 1];
         frame[0] = (byte) type;
         System.arraycopy(body, 0, frame, 1, body.length);
-        // The oldest waiting copy makes way for a newer one.
-        while (!outbox.offerLast(frame)) outbox.pollFirst();
+        // While out of reach, the oldest waiting copy makes way for a newer one.
+        while (!connected && outbox.size() >= OUTBOX) outbox.pollFirst();
+        outbox.offerLast(() -> frame);
+        kick();
+    }
+
+    /** Queues a history entry. The body is read when its turn comes; null skips it. */
+    public void sendEntry(Supplier<byte[]> body, boolean image, boolean pinned, long at) {
+        outbox.offerLast(() -> {
+            byte[] bytes = body.get();
+            if (bytes == null || bytes.length >= MAX_FRAME - 48) return null;
+            return ByteBuffer.allocate(bytes.length + 11).put((byte) ENTRY).put((byte) (pinned ? 1 : 0))
+                    .put((byte) (image ? IMAGE : TEXT))// An age, not a time, so that the two clocks need not agree.
+                    .putLong(Math.max(0, System.currentTimeMillis() - at)).put(bytes).array();
+        });
+        kick();
+    }
+
+    public void askForEntries() {
+        outbox.offerLast(() -> new byte[] {ASK});
         kick();
     }
 
@@ -231,16 +253,17 @@ public final class SyncClient {
             writer = new Thread(() -> {
                 try {
                     while (!open.isClosed()) {
-                        byte[] frame = outbox.pollFirst(45, TimeUnit.SECONDS);
+                        Supplier<byte[]> next = outbox.pollFirst(45, TimeUnit.SECONDS);
                         if (open.isClosed()) {
-                            if (frame != null) outbox.offerFirst(frame);
+                            if (next != null) outbox.offerFirst(next);
                             return;
                         }
+                        byte[] frame = next == null ? null : next.get();
                         try {
                             write(out, send, frame != null ? frame : new byte[] {PING});
                         } catch (IOException e) {
                             // Keep it for the next connection.
-                            if (frame != null) outbox.offerFirst(frame);
+                            if (next != null) outbox.offerFirst(next);
                             throw e;
                         }
                     }
@@ -259,6 +282,8 @@ public final class SyncClient {
                 byte[] body = Arrays.copyOfRange(frame, 1, frame.length);
                 if (frame[0] == TEXT) listener.onText(new String(body, StandardCharsets.UTF_8));
                 else if (frame[0] == IMAGE) listener.onImage(body);
+                else if (frame[0] == ASK) listener.onSendAll();
+                else if (frame[0] == ENTRY && body.length >= 10) entry(body);
             }
         } finally {
             close(open);
@@ -268,6 +293,15 @@ public final class SyncClient {
                 listener.onConnection(false);
             }
         }
+    }
+
+    /** An entry is flags, kind, age and content. */
+    private void entry(byte[] body) {
+        boolean pinned = (body[0] & 1) != 0;
+        long at = System.currentTimeMillis() - Math.max(0, ByteBuffer.wrap(body, 2, 8).getLong());
+        byte[] content = Arrays.copyOfRange(body, 10, body.length);
+        if (body[1] == TEXT) listener.onEntry(new String(content, StandardCharsets.UTF_8), null, pinned, at);
+        else if (body[1] == IMAGE) listener.onEntry(null, content, pinned, at);
     }
 
     private static void close(Socket socket) {

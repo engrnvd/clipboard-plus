@@ -2,10 +2,10 @@
 
 use crate::canvas::Canvas;
 use crate::help::{self, Button};
-use crate::history::{History, Item, Tab};
+use crate::history::{self, History, Item, Tab};
 use crate::hotkey::Hotkey;
 use crate::picture::{self, Bitmap, Store};
-use crate::sync::{Content, SyncServer};
+use crate::sync::{Content, Entry, Incoming, SyncServer};
 use crate::sync_tab;
 use crate::theme::{self, Theme};
 use std::{cell::RefCell, mem::zeroed, path::PathBuf, ptr::null, ptr::null_mut};
@@ -81,6 +81,8 @@ struct App {
     sync: Option<SyncServer>,
     /// The last content exchanged with phones, so it is not sent back.
     synced: u64,
+    /// Whether "Sync all" was pressed since the Sync tab was opened.
+    sent_all: bool,
 }
 
 thread_local! {
@@ -175,6 +177,7 @@ impl App {
         self.tab = tab;
         self.scroll = 0;
         self.recording = false;
+        self.sent_all = false;
         self.problem = None;
         self.fix_selection();
     }
@@ -222,8 +225,21 @@ impl App {
     /// Records what phones sent. Returns the clipboard formats for the newest.
     fn receive(&mut self) -> Option<Vec<(u32, Vec<u8>)>> {
         let incoming = self.sync.as_ref()?.take_incoming();
+        let selected = self.selected.and_then(|i| self.history.get(i)).cloned();
         let mut newest = None;
-        for content in incoming {
+        let mut merged = false;
+        for message in incoming {
+            let content = match message {
+                Incoming::Copy(content) => content,
+                Incoming::Entry(entry) => {
+                    merged |= self.merge(entry);
+                    continue;
+                }
+                Incoming::SendAll => {
+                    self.send_all(false);
+                    continue;
+                }
+            };
             let mark = fingerprint(&content);
             let (item, png, dropped) = match content {
                 Content::Text(text) => {
@@ -234,6 +250,7 @@ impl App {
                         text: text.replace('\n', "\r\n"),
                         image: None,
                         pinned: false,
+                        at: 0,
                     };
                     let dropped = self.history.add_text(item.text.clone());
                     (item, None, dropped)
@@ -246,6 +263,7 @@ impl App {
                         text: String::new(),
                         image: Some(image),
                         pinned: false,
+                        at: 0,
                     };
                     let dropped = self.capture_image(&data);
                     (item, Some(data), dropped)
@@ -255,11 +273,69 @@ impl App {
             self.synced = mark;
             newest = Some(formats_for(&item, png));
         }
-        if newest.is_some() {
+        if merged {
+            self.selected = selected.and_then(|item| self.history.position(&item));
+        }
+        if newest.is_some() || merged {
             self.fix_selection();
             self.save();
         }
         newest
+    }
+
+    /// Adds a phone's history entry, leaving the clipboard alone.
+    fn merge(&mut self, entry: Entry) -> bool {
+        let (text, image, png) = match entry.content {
+            Content::Text(text) if !text.is_empty() && text.len() <= MAX_TEXT_UNITS => {
+                (text.replace('\n', "\r\n"), None, None)
+            }
+            Content::Text(_) => return false,
+            Content::Png(data) => match picture::describe(&data) {
+                Some(image) => (String::new(), Some(image), Some(data)),
+                None => return false,
+            },
+        };
+        let item = Item {
+            text,
+            image,
+            pinned: entry.pinned,
+            at: history::now().saturating_sub(entry.age),
+        };
+        let Some(dropped) = self.history.merge(item.clone()) else {
+            return false;
+        };
+        self.discard(&dropped);
+        // Store the picture only if it made it into the list.
+        if let (Some(image), Some(data), Some(index)) = (image, png, self.history.position(&item)) {
+            if self.images.save(image, &data).is_err() {
+                self.history.remove(index);
+                self.images.delete(image.id);
+            }
+        }
+        true
+    }
+
+    /// Sends the whole history to the phones, and with `ask` requests theirs.
+    fn send_all(&self, ask: bool) {
+        let Some(sync) = &self.sync else {
+            return;
+        };
+        let items = self.history.items().to_vec();
+        let images = Store::new(self.path.with_file_name("images"));
+        let images = std::sync::Arc::new(images);
+        let now = history::now();
+        let entries = items.into_iter().filter_map(move |item| {
+            let content = match item.image {
+                Some(image) => Content::Png(images.png(image.id)?),
+                None => Content::Text(item.text.replace("\r\n", "\n")),
+            };
+            Some(Entry {
+                pinned: item.pinned,
+                age: now.saturating_sub(item.at),
+                content,
+            })
+        });
+        sync.send_all(entries, ask);
     }
 
     fn discard(&self, items: &[Item]) {
@@ -870,10 +946,13 @@ fn click(hwnd: HWND, x: i32, y: i32) {
     unsafe { GetClientRect(hwnd, &mut client) };
     let mut button = None;
     let mut unlink = false;
+    let mut everything = false;
     let paste_item = with_app(|app| {
         if y >= app.scale(HEADER + TABS) {
             if app.tab == Tab::Sync {
                 unlink = sync_tab::unlink_at(client, &|v| app.scale(v), x, y);
+                let connected = app.sync.as_ref().is_some_and(|s| !s.devices().is_empty());
+                everything = connected && sync_tab::sync_at(client, &|v| app.scale(v), x, y);
                 return false;
             }
             if app.tab == Tab::Help {
@@ -893,7 +972,13 @@ fn click(hwnd: HWND, x: i32, y: i32) {
         }
         false
     });
-    if unlink {
+    if everything {
+        with_app(|app| {
+            app.send_all(true);
+            app.sent_all = true;
+        });
+        unsafe { InvalidateRect(hwnd, null(), 0) };
+    } else if unlink {
         unlink_devices(hwnd);
     } else if with_app(|app| app.tab) == Some(Tab::Sync) {
         start_sync(hwnd);
@@ -997,6 +1082,7 @@ fn draw(app: &App, canvas: &mut Canvas, client: RECT) {
     let top = s(HEADER + TABS);
     if app.tab == Tab::Sync {
         let state = sync_tab::State {
+            sent: app.sent_all,
             uri: app.sync.as_ref().map(SyncServer::pairing_uri),
             devices: app
                 .sync
@@ -1358,6 +1444,7 @@ pub fn run() {
                 focus: Button::Change,
                 sync: None,
                 synced: 0,
+                sent_all: false,
             })
         });
 
