@@ -11,4 +11,4 @@
 - **QR code reading**: [ZXing](https://github.com/zxing/zxing), Apache License 2.0.
 - **Toolbar icons** (`app/src/main/res/drawable/ic_*.xml`):
   [Material Design Icons](https://pictogrammers.com/library/mdi/) by Pictogrammers,
-  Apache License 2.0.
+  Apache License 2.0. The typing and keyboard icons are the app's own.

@@ -3,10 +3,13 @@ package com.appmakers.keyboardplus;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Bundle;
+import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.MenuItem;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.CheckBox;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.SeekBar;
 import android.widget.Switch;
@@ -30,12 +33,13 @@ public final class SettingsActivity extends Screen {
         prefs = Prefs.get(this);
         String page = getIntent().getStringExtra("page");
         LinearLayout column = column();
+        getActionBar().setDisplayHomeAsUpEnabled(true);
         if (page == null) {
             setTitle("Keyboard Plus settings");
-            for (String name : new String[] {"Languages", "Typing", "Emoji", "Layout & keys"}) {
-                button(column, name,
-                        v -> startActivity(new Intent(this, SettingsActivity.class).putExtra("page", name)));
-            }
+            entry(column, R.drawable.ic_language, "Languages");
+            entry(column, R.drawable.ic_typing, "Typing");
+            entry(column, R.drawable.ic_emoji, "Emoji");
+            entry(column, R.drawable.ic_keyboard, "Layout & keys");
             return;
         }
         setTitle(page);
@@ -45,6 +49,35 @@ public final class SettingsActivity extends Screen {
             case "Emoji": emoji(column); break;
             default: layout(column); break;
         }
+    }
+
+    /** A row of the first page: an icon and the name of the page it opens. */
+    private void entry(LinearLayout column, int icon, String name) {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        TypedValue ripple = new TypedValue();
+        getTheme().resolveAttribute(android.R.attr.selectableItemBackground, ripple, true);
+        row.setBackgroundResource(ripple.resourceId);
+        TextView text = new TextView(this);
+        text.setText(name);
+        text.setTextSize(18);
+        readable(text);
+        ImageView image = new ImageView(this);
+        image.setImageResource(icon);
+        image.setImageTintList(text.getTextColors());
+        row.addView(image, dp(28), dp(28));
+        text.setPadding(dp(28), 0, 0, 0);
+        row.addView(text);
+        row.setOnClickListener(
+                v -> startActivity(new Intent(this, SettingsActivity.class).putExtra("page", name)));
+        column.addView(row, ViewGroup.LayoutParams.MATCH_PARENT, dp(64));
+    }
+
+    @Override
+    public boolean onOptionsItemSelected(MenuItem item) {
+        if (item.getItemId() != android.R.id.home) return super.onOptionsItemSelected(item);
+        finish();
+        return true;
     }
 
     private final Map<Switch, View> titles = new HashMap<>();
