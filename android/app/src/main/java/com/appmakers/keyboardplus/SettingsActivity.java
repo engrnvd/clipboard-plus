@@ -143,7 +143,7 @@ public final class SettingsActivity extends Screen {
 
     private void emoji(LinearLayout column) {
         toggle(column, Prefs.EMOJI_PREDICTIONS, "Emoji predictions", "Suggest emoji on the prediction bar");
-        toggle(column, Prefs.EMOJI_KEY, "Dedicated emoji key", "Show an emoji key on the keyboard");
+        toggle(column, Prefs.EMOJI_KEY, "Dedicated emoji key", "A key that types : and lists emoji to pick from");
     }
 
     private void slider(LinearLayout column, String key, String title, int from, int to, IntFunction<String> show) {

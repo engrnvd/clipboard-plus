@@ -81,6 +81,8 @@ public final class KeyboardService extends InputMethodService implements Keyboar
     private boolean plainText;
     private long lastSpace;
     private boolean autoSpaced;
+    /** Set by the emoji key, until its ":" is gone. */
+    private boolean colonKey;
     /** The word before and after the last autocorrection, while it can be undone. */
     private String typedWord, correctedWord;
 
@@ -283,6 +285,7 @@ public final class KeyboardService extends InputMethodService implements Keyboar
 
     @Override
     public void onStartInputView(EditorInfo info, boolean restarting) {
+        colonKey = false;
         tintNavigationButtons();
         super.onStartInputView(info, restarting);
         closePanel();
@@ -373,11 +376,12 @@ public final class KeyboardService extends InputMethodService implements Keyboar
             return;
         }
         String before = before();
-        String query = plainText ? TextRules.emojiQuery(before) : null;
+        String query = plainText || colonKey ? emojiQuery(before) : null;
         if (query != null) {
             showEmoji(matches(query));
             return;
         }
+        colonKey = false;
         hideEmoji();
         String word = TextRules.currentWord(before);
         List<String> found = new ArrayList<>();
@@ -408,13 +412,10 @@ public final class KeyboardService extends InputMethodService implements Keyboar
         offer(2, emoji != null ? emoji : found.size() > 2 ? found.get(2) : null);
     }
 
-    /** The emoji for a query, or the recently used ones before anything is typed. */
+    /** The emoji for a query; before anything is typed, the recent ones and then popular ones. */
     private List<String> matches(String query) {
         if (!query.isEmpty()) return Emoji.search(this).search(query, 30);
-        List<String> recent = Emoji.recent(prefs);
-        if (!recent.isEmpty()) return recent;
-        List<String> first = Emoji.groups(this).get(0).items;
-        return first.subList(0, Math.min(30, first.size()));
+        return Emoji.recentAndPopular(prefs);
     }
 
     /** Fills the suggestion strip with emoji alone, to scroll through. */
@@ -441,7 +442,7 @@ public final class KeyboardService extends InputMethodService implements Keyboar
     private void chooseEmoji(String emoji) {
         InputConnection input = getCurrentInputConnection();
         if (input == null) return;
-        String query = search == null ? TextRules.emojiQuery(before()) : null;
+        String query = search == null ? emojiQuery(before()) : null;
         input.beginBatchEdit();
         if (query != null) input.deleteSurroundingText(query.length() + 1, 0);
         input.commitText(emoji, 1);
@@ -537,7 +538,7 @@ public final class KeyboardService extends InputMethodService implements Keyboar
         input.beginBatchEdit();
         // A colon that starts an emoji name takes no automatic space.
         if (text.length() == 1 && TextRules.isPunctuation(first) && plainText
-                && TextRules.emojiQuery(before() + text) == null) {
+                && emojiQuery(before() + text) == null) {
             finishWord(input);
             String before = before();
             if (autoSpaced && before.endsWith(" ")) input.deleteSurroundingText(1, 0);
@@ -553,12 +554,30 @@ public final class KeyboardService extends InputMethodService implements Keyboar
         if (keys.isShifted() && !keys.isCapsLock()) keys.setShift(false, false);
     }
 
+    /** The emoji key: a ":" that lists emoji wherever it is typed, even right after a word. */
+    private void typeColon(InputConnection input) {
+        if (input == null) return;
+        typedWord = correctedWord = null;
+        autoSpaced = false;
+        colonKey = true;
+        input.commitText(":", 1);
+        suggest();
+    }
+
+    /** What is being asked for after a ":", or null. */
+    private String emojiQuery(String before) {
+        String query = TextRules.emojiQuery(before);
+        int colon = before.lastIndexOf(':');
+        if (query == null && colonKey && colon >= 0) query = TextRules.emojiQuery(before.substring(colon));
+        return query;
+    }
+
     /** Learns, and perhaps corrects, the word the cursor has just left. */
     private void finishWord(InputConnection input) {
         String before = before();
         String word = TextRules.currentWord(before);
         // Emoji names are neither corrected nor learned.
-        if (word.isEmpty() || !predicting || TextRules.emojiQuery(before) != null) return;
+        if (word.isEmpty() || !predicting || emojiQuery(before) != null) return;
         String lower = word.toLowerCase();
         if (Prefs.is(prefs, Prefs.AUTOCORRECT) && learned.completions(word, 1).indexOf(word) < 0) {
             String fixed = lower.equals("i") ? "i" : dictionary.correction(lower, language.alphabet());
@@ -634,7 +653,7 @@ public final class KeyboardService extends InputMethodService implements Keyboar
             case KeyboardView.SYMBOLS: keys.showPage(1); break;
             case KeyboardView.MORE_SYMBOLS: keys.showPage(keys.page() == 1 ? 2 : 1); break;
             case KeyboardView.LETTERS: keys.showPage(0); autoShift(); break;
-            case KeyboardView.EMOJI: toggle(EMOJI); break;
+            case KeyboardView.EMOJI: typeColon(input); break;
             case KeyboardView.SPACE: if (input != null) space(input); break;
             case KeyboardView.DELETE: delete(input); break;
             case KeyboardView.ENTER: enter(input); break;
