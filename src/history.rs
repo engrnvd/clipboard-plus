@@ -6,10 +6,29 @@ use std::{fs, io, path::Path};
 /// Unpinned items beyond this are dropped, oldest first. Pinned items are never dropped.
 pub const MAX_RECENT: usize = 20;
 
+/// A copied image. Its pixels live in files named after `id`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Image {
+    pub id: u64,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// Either text or an image; `text` is empty for an image.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Item {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<Image>,
     pub pinned: bool,
+}
+
+impl Item {
+    /// Whether two items hold the same thing, pinned or not.
+    pub fn same_content(&self, other: &Item) -> bool {
+        self.text == other.text && self.image.map(|i| i.id) == other.image.map(|i| i.id)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -70,26 +89,44 @@ impl History {
             .collect()
     }
 
-    /// Records newly copied text. Returns false if it is empty or already known.
-    pub fn add(&mut self, text: String) -> bool {
-        if text.is_empty() || self.items.iter().any(|item| item.text == text) {
-            return false;
+    /// Records newly copied text. Returns None if it is empty or already known,
+    /// and otherwise the items that dropped off the end.
+    pub fn add_text(&mut self, text: String) -> Option<Vec<Item>> {
+        if text.is_empty() {
+            return None;
         }
-        self.items.insert(
-            0,
-            Item {
-                text,
-                pinned: false,
-            },
-        );
+        self.add(Item {
+            text,
+            image: None,
+            pinned: false,
+        })
+    }
+
+    /// As `add_text`, for an image.
+    pub fn add_image(&mut self, image: Image) -> Option<Vec<Item>> {
+        self.add(Item {
+            text: String::new(),
+            image: Some(image),
+            pinned: false,
+        })
+    }
+
+    fn add(&mut self, new: Item) -> Option<Vec<Item>> {
+        if self.position(&new).is_some() {
+            return None;
+        }
+        self.items.insert(0, new);
         let mut recent = 0;
+        let mut dropped = Vec::new();
         self.items.retain(|item| {
-            if !item.pinned {
-                recent += 1;
+            recent += usize::from(!item.pinned);
+            let keep = item.pinned || recent <= MAX_RECENT;
+            if !keep {
+                dropped.push(item.clone());
             }
-            item.pinned || recent <= MAX_RECENT
+            keep
         });
-        true
+        Some(dropped)
     }
 
     pub fn set_pinned(&mut self, index: usize, pinned: bool) {
@@ -102,8 +139,8 @@ impl History {
         (index < self.items.len()).then(|| self.items.remove(index))
     }
 
-    pub fn position(&self, text: &str) -> Option<usize> {
-        self.items.iter().position(|item| item.text == text)
+    pub fn position(&self, wanted: &Item) -> Option<usize> {
+        self.items.iter().position(|item| item.same_content(wanted))
     }
 }
 
@@ -122,24 +159,43 @@ mod tests {
     #[test]
     fn newest_first_without_duplicates_or_empties() {
         let mut history = History::default();
-        assert!(history.add("a".into()));
-        assert!(history.add("b".into()));
-        assert!(!history.add("a".into()));
-        assert!(!history.add(String::new()));
+        assert!(history.add_text("a".into()).is_some());
+        assert!(history.add_text("b".into()).is_some());
+        assert!(history.add_text("a".into()).is_none());
+        assert!(history.add_text(String::new()).is_none());
         assert_eq!(texts(&history, Tab::Recent), ["b", "a"]);
     }
 
     #[test]
     fn caps_recent_but_keeps_pinned() {
         let mut history = History::default();
-        history.add("keep".into());
+        history.add_text("keep".into());
         history.set_pinned(0, true);
         for n in 0..MAX_RECENT + 5 {
-            history.add(n.to_string());
+            history.add_text(n.to_string());
         }
         assert_eq!(history.indices(Tab::Recent).len(), MAX_RECENT);
         assert_eq!(texts(&history, Tab::Pinned), ["keep"]);
-        assert_eq!(history.position("0"), None);
+        assert!(!texts(&history, Tab::Recent).contains(&"0"));
+    }
+
+    #[test]
+    fn images_share_the_limit_and_report_what_dropped() {
+        let image = |id| Image {
+            id,
+            width: 1,
+            height: 1,
+        };
+        let mut history = History::default();
+        assert_eq!(history.add_image(image(1)), Some(vec![]));
+        assert_eq!(history.add_image(image(1)), None);
+        assert_eq!(history.add_image(image(2)), Some(vec![]));
+        for n in 0..MAX_RECENT - 1 {
+            history.add_text(n.to_string());
+        }
+        assert_eq!(history.indices(Tab::Recent).len(), MAX_RECENT);
+        let dropped = history.add_text("last".into()).unwrap();
+        assert_eq!(dropped[0].image, Some(image(2)));
     }
 
     #[test]
@@ -147,11 +203,20 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("cbp-test-{}", std::process::id()));
         let path = dir.join("history.json");
         let mut history = History::default();
-        history.add("line one\nline two ✓".into());
+        history.add_text("line one\nline two ✓".into());
+        history.add_image(Image {
+            id: u64::MAX,
+            width: 2,
+            height: 3,
+        });
         history.set_pinned(0, true);
         history.save(&path).unwrap();
         history.save(&path).unwrap(); // replacing an existing file must work
         assert_eq!(History::load(&path).items, history.items);
+
+        // Files written before images existed still load.
+        fs::write(&path, r#"[{"text":"old","pinned":true}]"#).unwrap();
+        assert_eq!(History::load(&path).items[0].text, "old");
 
         fs::write(&path, "not json").unwrap();
         assert!(History::load(&path).items.is_empty());

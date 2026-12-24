@@ -7,7 +7,9 @@ The earlier Electron version (Linux and macOS) is on the `electron` branch.
 
 ## Usage
 
-Run `clipboard-plus.exe`. It records the text you copy while it is running.
+The window is light or dark to match the Windows app mode.
+
+Run `clipboard-plus.exe`. It records the text and images you copy while it is running.
 
 | Key | Action |
 |-----|--------|
@@ -21,9 +23,12 @@ Run `clipboard-plus.exe`. It records the text you copy while it is running.
 | `Alt+F4` | Quit |
 
 - The 20 most recent items are kept, plus everything you pin.
-- History is stored unencrypted in `%APPDATA%\ClipboardPlus\history.json`.
+- Text history is stored unencrypted in `%APPDATA%\ClipboardPlus\history.json`.
 - Copies that ask not to be recorded (as password managers do) are skipped, as
-  are copies over about a million characters.
+  are texts over about a million characters and images over 40 megapixels.
+- Images are saved as PNG files in `%APPDATA%\ClipboardPlus\images` and deleted
+  when they leave the history. A copy offering both text and an image is kept as
+  text. Image files copied in Explorer are not captured.
 - Windows does not let a normal program paste into one running as
   administrator. The item is still on the clipboard, so press `Ctrl+V`.
 

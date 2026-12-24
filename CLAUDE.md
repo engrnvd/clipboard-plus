@@ -19,6 +19,9 @@ CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_RUNNER=env cargo test --target x86_64-pc-
 
 ## Architecture
 
-- `src/history.rs`: items `{ text, pinned }`, newest first, unpinned capped at 20, JSON persistence. No Windows calls; unit tested.
+- `src/picture.rs`: copied images as PNG plus a raw thumbnail on disk, so none are held in memory. Unit tested.
+- `src/history.rs`: items `{ text, image, pinned }`, newest first, unpinned capped at 20, JSON persistence. No Windows calls; unit tested.
+- `src/theme.rs`: light and dark palettes, chosen from the Windows app mode.
+- `src/canvas.rs`: GDI back buffer with smooth rounded rectangles.
 - `src/ui.rs`: window, painting, global hotkey, clipboard listener, paste (`SendInput` Ctrl+V into the previously focused window), single instance.
 - State lives in a thread-local `RefCell`. Do not call anything that sends a window message while inside `with_app`.
