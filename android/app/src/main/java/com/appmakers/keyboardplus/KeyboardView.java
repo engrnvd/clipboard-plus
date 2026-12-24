@@ -5,6 +5,7 @@ import android.content.SharedPreferences;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.drawable.Drawable;
 import android.graphics.RectF;
 import android.os.Handler;
 import android.os.Looper;
@@ -148,7 +149,7 @@ final class KeyboardView extends View {
 
         Row bottom = new Row(height);
         bottom.add(page == 0 ? SYMBOLS : LETTERS, page == 0 ? "123" : "ABC", 1.3f);
-        if (Prefs.is(prefs, Prefs.EMOJI_KEY)) bottom.add(EMOJI, "☺", 1);
+        if (Prefs.is(prefs, Prefs.EMOJI_KEY)) bottom.add(EMOJI, "", 1);
         bottom.add(TEXT, language.comma, 1);
         bottom.add(SPACE, spaceLabel, Prefs.is(prefs, Prefs.EMOJI_KEY) ? 4.3f : 5.3f);
         Key period = bottom.add(TEXT, language.period, 1);
@@ -276,6 +277,7 @@ final class KeyboardView extends View {
                 paint.setTextSize(dp(size));
                 float offset = key.hint != null && page == 0 ? dp(4) : 0;
                 if (arrow) drawArrow(canvas, key.code, face.centerX(), face.centerY());
+                else if (key.code == EMOJI) drawEmojiIcon(canvas, face.centerX(), face.centerY());
                 else drawCentered(canvas, key.label, face.centerX(), face.centerY() + offset);
                 if (key.hint != null) {
                     paint.setColor(palette.muted);
@@ -307,6 +309,15 @@ final class KeyboardView extends View {
         canvas.drawPath(path, paint);
         canvas.restore();
         paint.setStyle(Paint.Style.FILL);
+    }
+
+    /** The toolbar's face, so that the two match. */
+    private void drawEmojiIcon(Canvas canvas, float x, float y) {
+        Drawable icon = getContext().getDrawable(R.drawable.ic_emoji);
+        int half = icon.getIntrinsicWidth() / 2;
+        icon.setTint(palette.ink);
+        icon.setBounds((int) x - half, (int) y - half, (int) x + half, (int) y + half);
+        icon.draw(canvas);
     }
 
     private void drawPopup(Canvas canvas, float large) {

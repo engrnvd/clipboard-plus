@@ -6,6 +6,7 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import com.appmakers.keyboardplus.core.Dictionary;
+import com.appmakers.keyboardplus.core.EmojiSearch;
 import com.appmakers.keyboardplus.core.TextRules;
 import com.appmakers.keyboardplus.core.UserWords;
 import com.appmakers.keyboardplus.sync.PairInfo;
@@ -46,6 +47,36 @@ public class CoreTest {
         assertEquals("hello", english.correction("helo", alphabet));
         assertNull(english.correction("xqzvk", alphabet));
         assertNotNull(load("ur").completions("م", 3).get(0));
+    }
+
+    @Test
+    public void findsEmoji() throws IOException {
+        EmojiSearch emoji = new EmojiSearch();
+        for (String line : java.nio.file.Files.readAllLines(new File("src/main/assets/emoji.txt").toPath(),
+                java.nio.charset.StandardCharsets.UTF_8)) {
+            emoji.add(line);
+        }
+        assertEquals("😊", emoji.exact("smile"));
+        assertEquals("😊", emoji.exact("Smile"));
+        assertEquals("🐕", emoji.exact("dog"));
+        assertNull(emoji.exact("the"));
+        assertNull(emoji.exact("xqzvk"));
+        assertEquals("😊", emoji.search("smi", 30).get(0));
+        assertTrue(emoji.search("thumbs_up", 30).contains("👍"));
+        assertTrue(emoji.search("flag pakis", 30).contains("🇵🇰"));
+        assertEquals(30, emoji.search("face", 30).size());
+        assertTrue(emoji.search("", 30).isEmpty());
+    }
+
+    @Test
+    public void colonAsksForEmoji() {
+        assertEquals("", TextRules.emojiQuery(":"));
+        assertEquals("smi", TextRules.emojiQuery("hi :smi"));
+        assertEquals("thumbs_up", TextRules.emojiQuery("😊:thumbs_up"));
+        assertNull(TextRules.emojiQuery("note:"));
+        assertNull(TextRules.emojiQuery("10:30"));
+        assertNull(TextRules.emojiQuery(":) "));
+        assertNull(TextRules.emojiQuery("smile"));
     }
 
     @Test

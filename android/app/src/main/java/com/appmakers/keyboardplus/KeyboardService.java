@@ -5,9 +5,12 @@ import android.content.ClipDescription;
 import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.content.res.Resources;
 import android.graphics.Point;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.inputmethodservice.InputMethodService;
 import android.net.Uri;
 import android.os.Build;
@@ -26,6 +29,8 @@ import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputContentInfo;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -58,7 +63,14 @@ public final class KeyboardService extends InputMethodService implements Keyboar
     private FrameLayout content;
     private View panel;
     private final TextView[] suggestions = new TextView[3];
-    private TextView syncButton;
+    private LinearLayout toolbar, strip, searchBar, emojiRow;
+    private HorizontalScrollView emojiScroll;
+    private TextView searchLabel;
+    /** What is being searched for while the keys type into the emoji search, else null. */
+    private StringBuilder search;
+    /** The emoji in the row that stands in for the suggestions. */
+    private List<String> rowShown = new ArrayList<>();
+    private ImageView syncButton, clipboardTool, emojiTool;
 
     /** What tapping each suggestion inserts, or null. */
     private final String[] offered = new String[3];
@@ -89,15 +101,27 @@ public final class KeyboardService extends InputMethodService implements Keyboar
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(palette.background);
 
-        LinearLayout toolbar = new LinearLayout(this);
-        addTool(toolbar, "📋", v -> toggle(CLIPBOARD));
-        addTool(toolbar, "☺", v -> toggle(EMOJI));
-        addTool(toolbar, "🌐", v -> onSwitchLanguage(1));
-        syncButton = addTool(toolbar, "⇄", v -> open(MainActivity.class));
-        addTool(toolbar, "⚙", v -> open(SettingsActivity.class));
-        root.addView(toolbar, ViewGroup.LayoutParams.MATCH_PARENT, dp(42));
+        toolbar = new LinearLayout(this);
+        toolbar.setPadding(dp(3), dp(5), dp(3), dp(1));
+        clipboardTool = addTool(toolbar, R.drawable.ic_clipboard, "Clipboard", v -> toggle(CLIPBOARD));
+        emojiTool = addTool(toolbar, R.drawable.ic_emoji, "Emoji", v -> toggle(EMOJI));
+        addTool(toolbar, R.drawable.ic_language, "Next language", v -> onSwitchLanguage(1));
+        syncButton = addTool(toolbar, R.drawable.ic_sync, "Sync", v -> open(MainActivity.class));
+        addTool(toolbar, R.drawable.ic_settings, "Settings", v -> open(SettingsActivity.class));
+        searchBar = new LinearLayout(this);
+        searchLabel = Panels.button(this, "", palette.ink, null);
+        searchLabel.setGravity(Gravity.CENTER_VERTICAL);
+        searchLabel.setSingleLine();
+        searchBar.addView(searchLabel, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1));
+        searchBar.addView(Panels.button(this, "✕", palette.ink, v -> leaveSearch()),
+                dp(56), ViewGroup.LayoutParams.MATCH_PARENT);
+        searchBar.setVisibility(View.GONE);
+        FrameLayout top = new FrameLayout(this);
+        top.addView(toolbar, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        top.addView(searchBar, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        root.addView(top, ViewGroup.LayoutParams.MATCH_PARENT, dp(44));
 
-        LinearLayout strip = new LinearLayout(this);
+        strip = new LinearLayout(this);
         for (int i = 0; i < 3; i++) {
             final int at = i;
             suggestions[i] = Panels.button(this, "", palette.ink, v -> choose(at));
@@ -105,7 +129,17 @@ public final class KeyboardService extends InputMethodService implements Keyboar
             suggestions[i].setSingleLine();
             strip.addView(suggestions[i], new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1));
         }
-        root.addView(strip, ViewGroup.LayoutParams.MATCH_PARENT, dp(42));
+        emojiRow = new LinearLayout(this);
+        emojiScroll = new HorizontalScrollView(this);
+        emojiScroll.setHorizontalScrollBarEnabled(false);
+        emojiScroll.addView(emojiRow, ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        emojiScroll.setVisibility(View.GONE);
+        rowShown.clear();
+        search = null;
+        FrameLayout middle = new FrameLayout(this);
+        middle.addView(strip, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        middle.addView(emojiScroll, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        root.addView(middle, ViewGroup.LayoutParams.MATCH_PARENT, dp(42));
 
         keys = new KeyboardView(this, this);
         content = new FrameLayout(this);
@@ -183,13 +217,34 @@ public final class KeyboardService extends InputMethodService implements Keyboar
         return id == 0 ? 0 : system.getDimensionPixelSize(id);
     }
 
-    private TextView addTool(LinearLayout bar, String label, View.OnClickListener click) {
-        TextView tool = Panels.button(this, label, palette.ink, click);
-        tool.setTextSize(19);
-        tool.setGravity(Gravity.CENTER);
-        bar.addView(tool, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1));
+    private ImageView addTool(LinearLayout bar, int icon, String name, View.OnClickListener click) {
+        ImageView tool = new ImageView(this);
+        tool.setImageResource(icon);
+        tool.setScaleType(ImageView.ScaleType.CENTER);
+        tool.setContentDescription(name);
+        tool.setOnClickListener(click);
+        mark(tool, false, palette.ink);
+        LinearLayout.LayoutParams cell = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1);
+        cell.setMargins(dp(3), 0, dp(3), 0);
+        bar.addView(tool, cell);
         return tool;
     }
+
+    /** Draws a toolbar button, filled in while its panel is open. */
+    private void mark(ImageView tool, boolean open, int icon) {
+        GradientDrawable face = new GradientDrawable();
+        face.setColor(open ? palette.accent : palette.special);
+        face.setCornerRadius(dp(8));
+        tool.setBackground(new RippleDrawable(ColorStateList.valueOf(palette.pressed), face, null));
+        tool.setImageTintList(ColorStateList.valueOf(open ? palette.onAccent : icon));
+    }
+
+    private void markTools() {
+        Object shown = panel == null ? null : panel.getTag();
+        mark(clipboardTool, CLIPBOARD.equals(shown), palette.ink);
+        mark(emojiTool, EMOJI.equals(shown), palette.ink);
+    }
+
 
     private void open(Class<?> screen) {
         startActivity(new Intent(this, screen).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
@@ -230,6 +285,7 @@ public final class KeyboardService extends InputMethodService implements Keyboar
         tintNavigationButtons();
         super.onStartInputView(info, restarting);
         closePanel();
+        endSearch();
         configure();
         int type = info.inputType & InputType.TYPE_MASK_CLASS;
         int variation = info.inputType & InputType.TYPE_MASK_VARIATION;
@@ -286,7 +342,7 @@ public final class KeyboardService extends InputMethodService implements Keyboar
 
     private void syncChanged() {
         if (syncButton == null) return;
-        syncButton.setTextColor(sync.isConnected() ? palette.accent : palette.muted);
+        syncButton.setImageTintList(ColorStateList.valueOf(sync.isConnected() ? palette.accent : palette.muted));
         // A new clip should appear in an open history.
         if (panel != null && CLIPBOARD.equals(panel.getTag())) show(CLIPBOARD);
     }
@@ -304,7 +360,7 @@ public final class KeyboardService extends InputMethodService implements Keyboar
     }
 
     private void autoShift() {
-        if (keys.isCapsLock() || keys.page() != 0) return;
+        if (search != null || keys.isCapsLock() || keys.page() != 0) return;
         EditorInfo info = getCurrentInputEditorInfo();
         boolean wanted = info != null && plainText && language.hasCapitals()
                 && Prefs.is(prefs, Prefs.AUTO_CAPITALIZE) && TextRules.startsSentence(before());
@@ -313,7 +369,17 @@ public final class KeyboardService extends InputMethodService implements Keyboar
 
     private void suggest() {
         if (suggestions[0] == null) return;
+        if (search != null) {
+            showEmoji(matches(search.toString()));
+            return;
+        }
         String before = before();
+        String query = plainText ? TextRules.emojiQuery(before) : null;
+        if (query != null) {
+            showEmoji(matches(query));
+            return;
+        }
+        hideEmoji();
         String word = TextRules.currentWord(before);
         List<String> found = new ArrayList<>();
         String emoji = null;
@@ -323,7 +389,7 @@ public final class KeyboardService extends InputMethodService implements Keyboar
             String fixed = dictionary.correction(lower, language.alphabet());
             if (fixed != null) add(found, TextRules.matchCase(fixed, word));
             for (String next : dictionary.completions(lower, 4)) add(found, TextRules.matchCase(next, word));
-            if (Prefs.is(prefs, Prefs.EMOJI_PREDICTIONS)) emoji = Emoji.forWord(word);
+            if (Prefs.is(prefs, Prefs.EMOJI_PREDICTIONS)) emoji = Emoji.search(this).exact(word);
             found.remove(word);
             // Left: what was typed. Middle: the best guess. Right: another.
             offer(0, word);
@@ -336,11 +402,93 @@ public final class KeyboardService extends InputMethodService implements Keyboar
             for (String next : learned.next(previous, 3)) add(found, next);
             if (common == null) common = dictionary.completions("", 3);
             for (String word2 : common) add(found, TextRules.matchCase(word2, ""));
-            if (Prefs.is(prefs, Prefs.EMOJI_PREDICTIONS)) emoji = Emoji.forWord(previous);
+            if (Prefs.is(prefs, Prefs.EMOJI_PREDICTIONS)) emoji = Emoji.search(this).exact(previous);
         }
         offer(1, found.size() > 0 ? found.get(0) : null);
         offer(0, found.size() > 1 ? found.get(1) : null);
         offer(2, emoji != null ? emoji : found.size() > 2 ? found.get(2) : null);
+    }
+
+    /** The emoji for a query, or the recently used ones before anything is typed. */
+    private List<String> matches(String query) {
+        if (!query.isEmpty()) return Emoji.search(this).search(query, 30);
+        List<String> recent = Emoji.recent(prefs);
+        if (!recent.isEmpty()) return recent;
+        List<String> first = Emoji.groups(this).get(0).items;
+        return first.subList(0, Math.min(30, first.size()));
+    }
+
+    /** Fills the suggestion strip with emoji alone, to scroll through. */
+    private void showEmoji(List<String> found) {
+        strip.setVisibility(View.INVISIBLE);
+        emojiScroll.setVisibility(View.VISIBLE);
+        if (found.equals(rowShown)) return;
+        rowShown = new ArrayList<>(found);
+        emojiRow.removeAllViews();
+        for (String emoji : rowShown) {
+            TextView view = Panels.button(this, emoji, palette.ink, v -> chooseEmoji(emoji));
+            view.setTextSize(24);
+            emojiRow.addView(view, ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        }
+        emojiScroll.scrollTo(0, 0);
+    }
+
+    private void hideEmoji() {
+        emojiScroll.setVisibility(View.GONE);
+        strip.setVisibility(View.VISIBLE);
+    }
+
+    /** Inserts an emoji from the row, in place of the ":name" that found it. */
+    private void chooseEmoji(String emoji) {
+        InputConnection input = getCurrentInputConnection();
+        if (input == null) return;
+        String query = search == null ? TextRules.emojiQuery(before()) : null;
+        input.beginBatchEdit();
+        if (query != null) input.deleteSurroundingText(query.length() + 1, 0);
+        input.commitText(emoji, 1);
+        input.endBatchEdit();
+        typedWord = correctedWord = null;
+        autoSpaced = false;
+        Emoji.used(prefs, emoji);
+    }
+
+    @Override
+    public void onEmojiSearch() {
+        closePanel();
+        search = new StringBuilder();
+        toolbar.setVisibility(View.INVISIBLE);
+        searchBar.setVisibility(View.VISIBLE);
+        // Emoji names are English, so other scripts borrow its keys.
+        if (language.alphabet().indexOf('a') < 0) keys.configure(prefs, Language.of("en"), "English");
+        keys.showPage(0);
+        keys.setShift(false, false);
+        searchChanged();
+    }
+
+    private void searchChanged() {
+        boolean empty = search.length() == 0;
+        searchLabel.setText(empty ? "🔍  Search emoji" : "🔍  " + search);
+        searchLabel.setTextColor(empty ? palette.muted : palette.ink);
+        suggest();
+    }
+
+    /** Hands the keys back to the app being typed in. */
+    private void endSearch() {
+        if (search == null) return;
+        search = null;
+        searchBar.setVisibility(View.GONE);
+        toolbar.setVisibility(View.VISIBLE);
+        hideEmoji();
+        configure();
+        keys.showPage(0);
+    }
+
+    /** Back from searching to the emoji panel. */
+    private void leaveSearch() {
+        endSearch();
+        autoShift();
+        suggest();
+        show(EMOJI);
     }
 
     private static void add(List<String> list, String word) {
@@ -375,6 +523,11 @@ public final class KeyboardService extends InputMethodService implements Keyboar
     @Override
     public void onText(String text) {
         InputConnection input = getCurrentInputConnection();
+        if (search != null) {
+            search.append(text.toLowerCase());
+            searchChanged();
+            return;
+        }
         if (input == null) return;
         if (text.equals(" ")) {
             space(input);
@@ -383,7 +536,9 @@ public final class KeyboardService extends InputMethodService implements Keyboar
         char first = text.charAt(0);
         typedWord = correctedWord = null;
         input.beginBatchEdit();
-        if (text.length() == 1 && TextRules.isPunctuation(first) && plainText) {
+        // A colon that starts an emoji name takes no automatic space.
+        if (text.length() == 1 && TextRules.isPunctuation(first) && plainText
+                && TextRules.emojiQuery(before() + text) == null) {
             finishWord(input);
             String before = before();
             if (autoSpaced && before.endsWith(" ")) input.deleteSurroundingText(1, 0);
@@ -403,7 +558,8 @@ public final class KeyboardService extends InputMethodService implements Keyboar
     private void finishWord(InputConnection input) {
         String before = before();
         String word = TextRules.currentWord(before);
-        if (word.isEmpty() || !predicting) return;
+        // Emoji names are neither corrected nor learned.
+        if (word.isEmpty() || !predicting || TextRules.emojiQuery(before) != null) return;
         String lower = word.toLowerCase();
         if (Prefs.is(prefs, Prefs.AUTOCORRECT) && learned.completions(word, 1).indexOf(word) < 0) {
             String fixed = lower.equals("i") ? "i" : dictionary.correction(lower, language.alphabet());
@@ -448,6 +604,29 @@ public final class KeyboardService extends InputMethodService implements Keyboar
     @Override
     public void onKey(int code) {
         InputConnection input = getCurrentInputConnection();
+        if (search != null) {
+            switch (code) {
+                case KeyboardView.SPACE:
+                    search.append(' ');
+                    searchChanged();
+                    return;
+                case KeyboardView.DELETE:
+                    if (search.length() > 0) search.setLength(search.length() - 1);
+                    searchChanged();
+                    return;
+                case KeyboardView.ENTER:
+                case KeyboardView.EMOJI:
+                    leaveSearch();
+                    return;
+                case KeyboardView.LEFT:
+                case KeyboardView.RIGHT:
+                case KeyboardView.UP:
+                case KeyboardView.DOWN:
+                    return;
+                default:
+                    break;
+            }
+        }
         switch (code) {
             case KeyboardView.SHIFT:
                 if (keys.isCapsLock()) keys.setShift(false, false);
@@ -514,6 +693,7 @@ public final class KeyboardService extends InputMethodService implements Keyboar
 
     @Override
     public void onCursor(int steps) {
+        if (search != null) return;
         for (int i = 0; i < Math.abs(steps); i++) {
             move(steps < 0 ? KeyEvent.KEYCODE_DPAD_LEFT : KeyEvent.KEYCODE_DPAD_RIGHT);
         }
@@ -529,6 +709,7 @@ public final class KeyboardService extends InputMethodService implements Keyboar
         String next = enabled[Math.floorMod(here + direction, enabled.length)];
         prefs.edit().putString(Prefs.LANGUAGE, next).apply();
         closePanel();
+        endSearch();
         configure();
         keys.showPage(0);
         autoShift();
@@ -545,10 +726,11 @@ public final class KeyboardService extends InputMethodService implements Keyboar
     private void show(String name) {
         int height = keys.getHeight();
         closePanel();
-        panel = name.equals(CLIPBOARD) ? Panels.clipboard(this, palette, this) : Panels.emoji(this, palette, this);
+        panel = name.equals(CLIPBOARD) ? ClipPanel.create(this, palette, this) : Panels.emoji(this, palette, this);
         panel.setTag(name);
         keys.setVisibility(View.INVISIBLE);
         content.addView(panel, ViewGroup.LayoutParams.MATCH_PARENT, height);
+        markTools();
     }
 
     private void closePanel() {
@@ -556,6 +738,7 @@ public final class KeyboardService extends InputMethodService implements Keyboar
         content.removeView(panel);
         panel = null;
         keys.setVisibility(View.VISIBLE);
+        markTools();
     }
 
     @Override

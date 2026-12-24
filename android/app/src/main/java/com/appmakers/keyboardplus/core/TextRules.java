@@ -24,6 +24,27 @@ public final class TextRules {
         return currentWord(before.subSequence(0, end));
     }
 
+    /**
+     * What follows a ":" that asks for an emoji, up to the cursor, or null. The
+     * colon has to start a word, so "note:" and "10:30" do not count.
+     */
+    public static String emojiQuery(CharSequence before) {
+        int i = before.length();
+        while (i > 0 && (Character.isLetterOrDigit(before.charAt(i - 1)) || "_+-".indexOf(before.charAt(i - 1)) >= 0)) {
+            i--;
+        }
+        if (i == 0 || before.charAt(i - 1) != ':') return null;
+        if (i > 1) {
+            char previous = before.charAt(i - 2);
+            // Emoji are surrogate pairs or symbols.
+            if (!Character.isWhitespace(previous) && !Character.isSurrogate(previous)
+                    && Character.getType(previous) != Character.OTHER_SYMBOL) {
+                return null;
+            }
+        }
+        return before.subSequence(i, before.length()).toString();
+    }
+
     public static boolean isSentenceEnd(char c) {
         return ".!?\u06D4\u061F\u0964".indexOf(c) >= 0;
     }

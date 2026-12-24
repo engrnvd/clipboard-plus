@@ -1,17 +1,18 @@
 package com.appmakers.keyboardplus;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.graphics.Paint;
+import com.appmakers.keyboardplus.core.EmojiSearch;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.HashMap;
+import java.util.Arrays;
 import java.util.List;
-import java.util.Map;
 
-/** The emoji this phone can draw, by category, and a few words that suggest them. */
+/** The emoji this phone can draw, by category and by name. */
 final class Emoji {
     static final class Group {
         final String name;
@@ -22,18 +23,13 @@ final class Emoji {
         }
     }
 
-    private static final String COMMON =
-            "love ❤️ happy 😊 sad 😢 laugh 😂 lol 😂 haha 😂 thanks 🙏 please 🙏 ok 👌 okay 👌 yes 👍 good 👍 "
-            + "great 🎉 congrats 🎉 birthday 🎂 cake 🍰 fire 🔥 cool 😎 wow 😮 angry 😠 cry 😭 sorry 😔 "
-            + "heart ❤️ kiss 😘 hug 🤗 sleep 😴 food 🍔 coffee ☕ tea 🍵 pizza 🍕 car 🚗 home 🏠 work 💼 "
-            + "money 💰 phone 📱 bye 👋 hello 👋 hi 👋 rain 🌧️ sun ☀️ star ⭐ party 🥳 think 🤔 sick 🤒";
-
     private static List<Group> groups;
-    private static Map<String, String> words;
+    private static EmojiSearch search;
 
     static List<Group> groups(Context context) {
         if (groups != null) return groups;
         groups = new ArrayList<>();
+        search = new EmojiSearch();
         Paint paint = new Paint();
         try (BufferedReader reader = new BufferedReader(
                 new InputStreamReader(context.getAssets().open("emoji.txt"), StandardCharsets.UTF_8))) {
@@ -44,7 +40,10 @@ final class Emoji {
                     groups.add(group = new Group(line.substring(1)));
                 } else if (group != null) {
                     String emoji = line.substring(0, line.indexOf('\t'));
-                    if (paint.hasGlyph(emoji)) group.items.add(emoji);
+                    if (paint.hasGlyph(emoji)) {
+                        group.items.add(emoji);
+                        search.add(line);
+                    }
                 }
             }
         } catch (IOException e) {
@@ -53,12 +52,22 @@ final class Emoji {
         return groups;
     }
 
-    static String forWord(String word) {
-        if (words == null) {
-            words = new HashMap<>();
-            String[] parts = COMMON.split(" ");
-            for (int i = 0; i + 1 < parts.length; i += 2) words.put(parts[i], parts[i + 1]);
-        }
-        return words.get(word.toLowerCase());
+    static EmojiSearch search(Context context) {
+        groups(context);
+        return search;
+    }
+
+    static List<String> recent(SharedPreferences prefs) {
+        String saved = prefs.getString(Prefs.RECENT_EMOJI, "");
+        return saved.isEmpty() ? new ArrayList<>() : new ArrayList<>(Arrays.asList(saved.split(" ")));
+    }
+
+    /** Moves the emoji to the front of the recently used. */
+    static void used(SharedPreferences prefs, String emoji) {
+        List<String> used = recent(prefs);
+        used.remove(emoji);
+        used.add(0, emoji);
+        if (used.size() > 32) used = used.subList(0, 32);
+        prefs.edit().putString(Prefs.RECENT_EMOJI, String.join(" ", used)).apply();
     }
 }

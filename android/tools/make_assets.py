@@ -8,10 +8,13 @@ import math
 import pathlib
 import unicodedata
 import urllib.request
+from xml.etree import ElementTree
 
 ASSETS = pathlib.Path(__file__).resolve().parent.parent / "app/src/main/assets"
 WORDS = "https://raw.githubusercontent.com/hermitdave/FrequencyWords/master/content/2018/{0}/{0}_{1}.txt"
 EMOJI = "https://unicode.org/Public/emoji/latest/emoji-test.txt"
+# The words people look an emoji up by, beyond its name.
+KEYWORDS = "https://raw.githubusercontent.com/unicode-org/cldr/main/common/annotations/en.xml"
 LIMIT = 30000
 # Lists that only come complete.
 FULL = {"ur", "hi"}
@@ -67,7 +70,18 @@ def dictionary(language):
     print(language, len(found))
 
 
+def keywords():
+    """Emoji, without variation selectors, to the single words that describe it."""
+    found = {}
+    for note in ElementTree.fromstring(fetch(KEYWORDS)).iter("annotation"):
+        if note.get("type") != "tts":
+            words = [w for phrase in note.text.split("|") for w in phrase.lower().split()]
+            found[note.get("cp").replace("\ufe0f", "")] = " ".join(dict.fromkeys(words))
+    return found
+
+
 def emoji():
+    words = keywords()
     groups = []
     for line in fetch(EMOJI).splitlines():
         if line.startswith("# group:"):
@@ -83,7 +97,8 @@ def emoji():
             label = rest.split("#", 1)[1].split(" ", 3)[3]
             groups[-1][1].append(("".join(map(chr, points)), label))
     out = "".join(
-        f"#{name}\n" + "".join(f"{e}\t{label}\n" for e, label in items) for name, items in groups
+        f"#{name}\n" + "".join(f"{e}\t{label}\t{words.get(e.replace(chr(0xfe0f), ''), '')}\n" for e, label in items)
+        for name, items in groups
     )
     (ASSETS / "emoji.txt").write_text(out, encoding="utf-8")
     print("emoji", sum(len(items) for _, items in groups))
