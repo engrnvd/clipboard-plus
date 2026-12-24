@@ -1,6 +1,8 @@
 package com.appmakers.keyboardplus;
 
 import android.content.Context;
+import android.content.Intent;
+import android.content.res.ColorStateList;
 import android.graphics.BitmapFactory;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
@@ -13,9 +15,11 @@ import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.widget.BaseAdapter;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import java.util.ArrayList;
 import java.util.List;
@@ -23,7 +27,9 @@ import java.util.List;
 /** The clipboard history, looking like the PC app's window. */
 final class ClipPanel {
     /** Kept while the keyboard lives, as the PC app keeps its tab. */
-    private static boolean pinnedTab;
+    private static int tab;
+    private static final int RECENT = 0, PINNED = 1, SYNC = 2;
+    private static final String[] TABS = {"Recent", "Pinned", "Sync"};
 
     private ClipPanel() {}
 
@@ -114,7 +120,9 @@ final class ClipPanel {
         List<ClipStore.Item> shown = new ArrayList<>();
         TextView empty = Panels.button(context, "", theme.muted, null);
         empty.setTextSize(15);
-        TextView[] tabs = new TextView[2];
+        TextView[] tabs = new TextView[TABS.length];
+        FrameLayout pages = new FrameLayout(context);
+        ScrollView sync = new ScrollView(context);
 
         BaseAdapter adapter = new BaseAdapter() {
             @Override
@@ -141,17 +149,19 @@ final class ClipPanel {
             public void notifyDataSetChanged() {
                 shown.clear();
                 for (ClipStore.Item item : store.items) {
-                    if (item.pinned == pinnedTab) shown.add(item);
+                    if (item.pinned == (tab == PINNED)) shown.add(item);
                 }
                 for (int i = 0; i < tabs.length; i++) {
-                    boolean selected = (i == 1) == pinnedTab;
+                    boolean selected = i == tab;
                     GradientDrawable pill = rounded(context, theme.pill, 7);
                     pill.setStroke(1, theme.line);
                     tabs[i].setBackground(selected ? pill : null);
                     tabs[i].setTextColor(selected ? theme.ink : theme.muted);
                 }
-                empty.setText(pinnedTab ? "Tap ☆ on a recent item to pin it."
+                empty.setText(tab == PINNED ? "Tap the pin on a recent item to pin it."
                         : "Your copied text and images will appear here.");
+                sync.setVisibility(tab == SYNC ? View.VISIBLE : View.GONE);
+                pages.getChildAt(0).setVisibility(tab == SYNC ? View.GONE : View.VISIBLE);
                 super.notifyDataSetChanged();
             }
         };
@@ -161,15 +171,15 @@ final class ClipPanel {
         int gap = dp(context, 3);
         track.setPadding(gap, gap, gap, gap);
         for (int i = 0; i < tabs.length; i++) {
-            boolean pinned = i == 1;
-            tabs[i] = Panels.button(context, pinned ? "Pinned" : "Recent", theme.muted, v -> {
-                pinnedTab = pinned;
+            int at = i;
+            tabs[i] = Panels.button(context, TABS[i], theme.muted, v -> {
+                tab = at;
+                if (at == SYNC) Sync.get(context).kick();
                 adapter.notifyDataSetChanged();
             });
             tabs[i].setTextSize(14);
             track.addView(tabs[i], dp(context, 96), ViewGroup.LayoutParams.MATCH_PARENT);
         }
-        adapter.notifyDataSetChanged();
 
         ListView list = new ListView(context);
         list.setDivider(null);
@@ -178,12 +188,18 @@ final class ClipPanel {
         list.setEmptyView(empty);
 
         Swipes body = new Swipes(context, () -> {
-            pinnedTab = !pinnedTab;
+            // Between the two lists; from Sync, back to the recent one.
+            tab = tab == RECENT ? PINNED : RECENT;
             adapter.notifyDataSetChanged();
             list.setSelection(0);
         });
         body.addView(list, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         body.addView(empty, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+
+        sync.addView(syncPage(context, theme, listener));
+        pages.addView(body);
+        pages.addView(sync);
+        adapter.notifyDataSetChanged();
 
         LinearLayout panel = new LinearLayout(context);
         panel.setOrientation(LinearLayout.VERTICAL);
@@ -195,10 +211,60 @@ final class ClipPanel {
         View divider = new View(context);
         divider.setBackgroundColor(theme.divider);
         panel.addView(divider, ViewGroup.LayoutParams.MATCH_PARENT, 1);
-        panel.addView(body, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
-        panel.addView(Panels.footer(context, theme.ink, theme.accent, listener, true),
+        panel.addView(pages, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        panel.addView(Panels.footer(context, theme.ink, listener),
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(context, 44));
         return panel;
+    }
+
+    /** Pairing with the PC and everything else to do with syncing. */
+    private static View syncPage(Context context, Theme theme, Panels.Listener listener) {
+        Sync sync = Sync.get(context);
+        LinearLayout page = new LinearLayout(context);
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.setPadding(dp(context, 16), dp(context, 8), dp(context, 16), dp(context, 8));
+
+        TextView status = new TextView(context);
+        status.setText(sync.status());
+        status.setTextSize(15);
+        status.setTextColor(sync.isConnected() ? theme.accent : theme.muted);
+        status.setGravity(Gravity.CENTER);
+        page.addView(status);
+        TextView help = new TextView(context);
+        help.setText("On your PC open Clipboard Plus, go to the Sync tab and scan the code. "
+                + "Both must be on the same network.");
+        help.setTextSize(13);
+        help.setTextColor(theme.muted);
+        help.setGravity(Gravity.CENTER);
+        help.setPadding(0, dp(context, 4), 0, dp(context, 4));
+        page.addView(help);
+
+        if (sync.isConnected()) {
+            action(page, theme, "Sync all entries", theme.ink, v -> listener.onSyncAll());
+        }
+        action(page, theme, "Scan the PC's code", theme.ink, v -> context.startActivity(
+                new Intent(context, ScanActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)));
+        if (sync.isPaired()) {
+            // A keyboard cannot put up a dialog, so it asks for a second tap.
+            boolean[] sure = {false};
+            action(page, theme, "Unpair", theme.muted, v -> {
+                if (sure[0]) sync.pair(null);
+                else ((TextView) v).setText("Tap again to stop syncing with this PC");
+                sure[0] = true;
+            });
+        }
+        return page;
+    }
+
+    private static void action(LinearLayout into, Theme theme, String label, int color, View.OnClickListener click) {
+        Context context = into.getContext();
+        TextView button = Panels.button(context, label, color, click);
+        button.setTextSize(14);
+        button.setBackground(rounded(context, theme.track, 8));
+        LinearLayout.LayoutParams place = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(context, 36));
+        place.topMargin = dp(context, 6);
+        into.addView(button, place);
     }
 
     /** One entry: a line of text or a thumbnail, then pin and delete. */
@@ -243,11 +309,16 @@ final class ClipPanel {
         }
         row.addView(text, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
 
-        row.addView(Panels.button(context, item.pinned ? "★" : "☆", item.pinned ? theme.accent : theme.muted,
-                v -> {
-                    Sync.get(context).setPinned(item, !item.pinned);
-                    changed.run();
-                }), dp(context, 40), dp(context, 44));
+        ImageView pin = new ImageView(context);
+        pin.setImageResource(item.pinned ? R.drawable.ic_pin : R.drawable.ic_pin_outline);
+        pin.setImageTintList(ColorStateList.valueOf(item.pinned ? theme.accent : theme.muted));
+        pin.setScaleType(ImageView.ScaleType.CENTER);
+        pin.setContentDescription(item.pinned ? "Unpin" : "Pin");
+        pin.setOnClickListener(v -> {
+            Sync.get(context).setPinned(item, !item.pinned);
+            changed.run();
+        });
+        row.addView(pin, dp(context, 40), dp(context, 44));
         row.addView(Panels.button(context, "✕", theme.muted, v -> {
             Sync.get(context).delete(item);
             changed.run();

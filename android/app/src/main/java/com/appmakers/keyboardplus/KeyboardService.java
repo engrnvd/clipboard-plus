@@ -70,7 +70,9 @@ public final class KeyboardService extends InputMethodService implements Keyboar
     private StringBuilder search;
     /** The emoji in the row that stands in for the suggestions. */
     private List<String> rowShown = new ArrayList<>();
-    private ImageView syncButton, clipboardTool, emojiTool;
+    private ImageView clipboardTool, emojiTool;
+    /** The suggestions, or the emoji standing in for them; hidden under a panel. */
+    private View suggestionRow;
 
     /** What tapping each suggestion inserts, or null. */
     private final String[] offered = new String[3];
@@ -106,7 +108,6 @@ public final class KeyboardService extends InputMethodService implements Keyboar
         clipboardTool = addTool(toolbar, R.drawable.ic_clipboard, "Clipboard", v -> toggle(CLIPBOARD));
         emojiTool = addTool(toolbar, R.drawable.ic_emoji, "Emoji", v -> toggle(EMOJI));
         addTool(toolbar, R.drawable.ic_language, "Next language", v -> onSwitchLanguage(1));
-        syncButton = addTool(toolbar, R.drawable.ic_sync, "Sync", v -> open(MainActivity.class));
         addTool(toolbar, R.drawable.ic_settings, "Settings", v -> open(SettingsActivity.class));
         searchBar = new LinearLayout(this);
         searchLabel = Panels.button(this, "", palette.ink, null);
@@ -140,6 +141,7 @@ public final class KeyboardService extends InputMethodService implements Keyboar
         middle.addView(strip, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
         middle.addView(emojiScroll, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
         root.addView(middle, ViewGroup.LayoutParams.MATCH_PARENT, dp(42));
+        suggestionRow = middle;
 
         keys = new KeyboardView(this, this);
         content = new FrameLayout(this);
@@ -341,9 +343,7 @@ public final class KeyboardService extends InputMethodService implements Keyboar
     }
 
     private void syncChanged() {
-        if (syncButton == null) return;
-        syncButton.setImageTintList(ColorStateList.valueOf(sync.isConnected() ? palette.accent : palette.muted));
-        // A new clip should appear in an open history.
+        // A new clip, or a change of connection, should show in an open panel.
         if (panel != null && CLIPBOARD.equals(panel.getTag())) show(CLIPBOARD);
     }
 
@@ -729,7 +729,9 @@ public final class KeyboardService extends InputMethodService implements Keyboar
         panel = name.equals(CLIPBOARD) ? ClipPanel.create(this, palette, this) : Panels.emoji(this, palette, this);
         panel.setTag(name);
         keys.setVisibility(View.INVISIBLE);
-        content.addView(panel, ViewGroup.LayoutParams.MATCH_PARENT, height);
+        // The panel takes the suggestions' place too, so the keyboard keeps its height.
+        suggestionRow.setVisibility(View.GONE);
+        content.addView(panel, ViewGroup.LayoutParams.MATCH_PARENT, height + dp(42));
         markTools();
     }
 
@@ -738,6 +740,7 @@ public final class KeyboardService extends InputMethodService implements Keyboar
         content.removeView(panel);
         panel = null;
         keys.setVisibility(View.VISIBLE);
+        suggestionRow.setVisibility(View.VISIBLE);
         markTools();
     }
 

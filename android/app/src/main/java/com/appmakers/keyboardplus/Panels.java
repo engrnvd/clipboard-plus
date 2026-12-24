@@ -44,14 +44,11 @@ final class Panels {
         return view;
     }
 
-    static LinearLayout footer(Context context, int ink, int accent, Listener listener, boolean sync) {
+    static LinearLayout footer(Context context, int ink, Listener listener) {
         LinearLayout bar = new LinearLayout(context);
         bar.addView(button(context, "ABC", ink, v -> listener.onClosePanel()),
                 new LinearLayout.LayoutParams(dp(context, 72), ViewGroup.LayoutParams.MATCH_PARENT));
-        View middle = sync
-                ? button(context, "⇄ Sync all", accent, v -> listener.onSyncAll())
-                : new View(context);
-        bar.addView(middle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1));
+        bar.addView(new View(context), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1));
         bar.addView(button(context, "⌫", ink, v -> listener.onDelete()),
                 new LinearLayout.LayoutParams(dp(context, 72), ViewGroup.LayoutParams.MATCH_PARENT));
         return bar;
@@ -122,7 +119,7 @@ final class Panels {
 
         panel.addView(scroll, ViewGroup.LayoutParams.MATCH_PARENT, dp(context, 40));
         panel.addView(grid, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
-        panel.addView(footer(context, palette.ink, palette.accent, listener, false), ViewGroup.LayoutParams.MATCH_PARENT, dp(context, 44));
+        panel.addView(footer(context, palette.ink, listener), ViewGroup.LayoutParams.MATCH_PARENT, dp(context, 44));
         return panel;
     }
 }
