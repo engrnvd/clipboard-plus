@@ -590,7 +590,7 @@ fn key_down(hwnd: HWND, key: VIRTUAL_KEY) {
             return;
         },
         VK_RETURN => return paste(hwnd),
-        VK_DELETE => {
+        VK_DELETE | VK_BACK => {
             if let Some(Some(item)) = with_app(App::delete_selected) {
                 clear_clipboard_if(hwnd, &item);
                 with_app(|app| app.discard(std::slice::from_ref(&item)));

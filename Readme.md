@@ -18,7 +18,7 @@ Run `clipboard-plus.exe`. It records the text and images you copy while it is ru
 | `←` / `→` | Switch between Recent and Pinned |
 | `Ctrl+→` / `Ctrl+←` | Pin / unpin the selected item |
 | `Enter` or click | Paste into the window you came from |
-| `Delete` | Remove the selected item |
+| `Delete` or `Backspace` | Remove the selected item |
 | `Esc` | Hide the window |
 | `Alt+F4` | Quit |
 
