@@ -6,6 +6,7 @@ import android.os.Build;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
+import android.widget.FrameLayout;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -24,17 +25,21 @@ abstract class Screen extends Activity {
         column.setPadding(dp(20), dp(8), dp(20), dp(24));
         ScrollView scroll = new ScrollView(this);
         scroll.addView(column);
-        // Android 15 draws under the system bars unless told otherwise.
-        scroll.setOnApplyWindowInsetsListener((view, insets) -> {
+        // Android 15 draws under the system bars and the keyboard unless told
+        // otherwise. The space goes around the scroll view, not inside it: only
+        // a change of its size makes it scroll to the field being typed in.
+        FrameLayout frame = new FrameLayout(this);
+        frame.addView(scroll);
+        frame.setOnApplyWindowInsetsListener((view, insets) -> {
             if (Build.VERSION.SDK_INT >= 35) {
+                // The top inset already allows for the action bar.
                 android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars()
                         | WindowInsets.Type.ime());
-                int top = bars.top + (getActionBar() != null ? getActionBar().getHeight() : 0);
-                view.setPadding(bars.left, top, bars.right, bars.bottom);
+                view.setPadding(bars.left, bars.top, bars.right, bars.bottom);
             }
             return insets;
         });
-        setContentView(scroll);
+        setContentView(frame);
         return column;
     }
 
