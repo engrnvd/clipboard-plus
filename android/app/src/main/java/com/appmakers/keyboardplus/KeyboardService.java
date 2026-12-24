@@ -5,6 +5,8 @@ import android.content.ClipDescription;
 import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.res.Resources;
+import android.graphics.Point;
 import android.inputmethodservice.InputMethodService;
 import android.net.Uri;
 import android.os.Build;
@@ -17,6 +19,7 @@ import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
+import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputContentInfo;
@@ -43,6 +46,8 @@ public final class KeyboardService extends InputMethodService implements Keyboar
     private Language language;
     private Dictionary dictionary = Dictionary.EMPTY;
     private String dictionaryCode = "";
+    /** The navigation bar height the system told the window about. */
+    private int inset;
     /** The dictionary's most used words, offered when there is nothing to go on. */
     private List<String> common;
     private UserWords learned;
@@ -106,27 +111,63 @@ public final class KeyboardService extends InputMethodService implements Keyboar
         root.addView(content, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         panel = null;
 
-        // Keep clear of the system's navigation bar.
-        root.setOnApplyWindowInsetsListener((view, insets) -> {
-            int bottom = Build.VERSION.SDK_INT >= 30
+        // Keep clear of the system's navigation bar. Some phones report no inset
+        // for it and draw its buttons over the keyboard, so also measure.
+        View view = root;
+        view.setOnApplyWindowInsetsListener((v, insets) -> {
+            inset = Build.VERSION.SDK_INT >= 30
                     ? insets.getInsets(WindowInsets.Type.navigationBars()).bottom
                     : insets.getSystemWindowInsetBottom();
-            view.setPadding(0, 0, 0, bottom);
+            v.post(() -> clearNavigationBar(v));
             return insets;
         });
-        root.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+        view.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> v.post(() -> clearNavigationBar(v)));
+        view.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
             @Override
-            public void onViewAttachedToWindow(View view) {
-                view.requestApplyInsets();
+            public void onViewAttachedToWindow(View v) {
+                v.requestApplyInsets();
             }
 
             @Override
-            public void onViewDetachedFromWindow(View view) {}
+            public void onViewDetachedFromWindow(View v) {}
         });
 
         sync.onChange = this::syncChanged;
         configure();
         return root;
+    }
+
+    /** Pads the keyboard by however much of it the navigation buttons would cover. */
+    private void clearNavigationBar(View view) {
+        if (!view.isAttachedToWindow() || view.getHeight() == 0) return;
+        int needed = Math.max(inset, navigationBarHeight());
+        int[] at = new int[2];
+        view.getLocationOnScreen(at);
+        WindowManager windows = (WindowManager) getSystemService(WINDOW_SERVICE);
+        int screen;
+        if (Build.VERSION.SDK_INT >= 30) {
+            screen = windows.getMaximumWindowMetrics().getBounds().height();
+        } else {
+            Point size = new Point();
+            windows.getDefaultDisplay().getRealSize(size);
+            screen = size.y;
+        }
+        // How far the keyboard reaches into the bottom strip of the screen.
+        int overlap = at[1] + view.getHeight() - (screen - needed);
+        int padding = Math.max(inset, Math.min(needed, overlap));
+        if (padding != view.getPaddingBottom()) view.setPadding(0, 0, 0, padding);
+    }
+
+    /** The height of the strip that holds the back and keyboard switcher buttons. */
+    private int navigationBarHeight() {
+        Resources system = Resources.getSystem();
+        int mode = system.getIdentifier("config_navBarInteractionMode", "integer", "android");
+        // With gestures the buttons sit in a taller strip than the gesture bar.
+        boolean gestures = mode != 0 && system.getInteger(mode) == 2;
+        String name = gestures && Build.VERSION.SDK_INT >= 33
+                ? "navigation_bar_frame_height" : "navigation_bar_height";
+        int id = system.getIdentifier(name, "dimen", "android");
+        return id == 0 ? 0 : system.getDimensionPixelSize(id);
     }
 
     private TextView addTool(LinearLayout bar, String label, View.OnClickListener click) {
