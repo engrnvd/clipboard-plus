@@ -35,23 +35,22 @@ final class ClipPanel {
 
     /** The colours of the PC app's theme.rs. */
     private static final class Theme {
-        final int background, accent, highlight, track, pill, line, divider, ink, muted;
+        final int background, accent, highlight, track, line, divider, ink, muted;
 
         Theme(int... colors) {
             background = colors[0];
             accent = colors[1];
             highlight = colors[2];
             track = colors[3];
-            pill = colors[4];
-            line = colors[5];
-            divider = colors[6];
-            ink = colors[7];
-            muted = colors[8];
+            line = colors[4];
+            divider = colors[5];
+            ink = colors[6];
+            muted = colors[7];
         }
 
-        static final Theme LIGHT = new Theme(0xffffffff, 0xff16a34a, 0xffe8f7ee, 0xfff1f1f4, 0xffffffff,
+        static final Theme LIGHT = new Theme(0xffffffff, Palette.GREEN, 0xffe8f7ee, 0xfff1f1f4,
                 0xffe4e4e7, 0xfff1f1f4, 0xff18181b, 0xff71717a);
-        static final Theme DARK = new Theme(0xff18181b, 0xff22c55e, 0xff1d372a, 0xff27272a, 0xff3f3f46,
+        static final Theme DARK = new Theme(0xff18181b, Palette.GREEN, 0xff1d372a, 0xff27272a,
                 0xff3f3f46, 0xff27272a, 0xfff4f4f5, 0xffa1a1aa);
     }
 
@@ -153,10 +152,8 @@ final class ClipPanel {
                 }
                 for (int i = 0; i < tabs.length; i++) {
                     boolean selected = i == tab;
-                    GradientDrawable pill = rounded(context, theme.pill, 7);
-                    pill.setStroke(1, theme.line);
-                    tabs[i].setBackground(selected ? pill : null);
-                    tabs[i].setTextColor(selected ? theme.ink : theme.muted);
+                    tabs[i].setBackground(selected ? rounded(context, theme.accent, 7) : null);
+                    tabs[i].setTextColor(selected ? palette.onAccent : theme.muted);
                 }
                 empty.setText(tab == PINNED ? "Tap the pin on a recent item to pin it."
                         : "Your copied text and images will appear here.");

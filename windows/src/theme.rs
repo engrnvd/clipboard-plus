@@ -6,12 +6,17 @@ use windows_sys::{
     Win32::{Foundation::COLORREF, System::Registry::*},
 };
 
+/// The green of both apps' icons, the only accent in either mode.
+const GREEN: COLORREF = rgb(22, 163, 74);
+
 pub struct Theme {
     pub background: COLORREF,
     pub accent: COLORREF,
+    /// Text on the accent.
+    pub on_accent: COLORREF,
     pub highlight: COLORREF,
     pub track: COLORREF,
-    /// The selected tab.
+    /// A raised button.
     pub pill: COLORREF,
     pub line: COLORREF,
     pub divider: COLORREF,
@@ -23,7 +28,8 @@ pub struct Theme {
 
 pub static LIGHT: Theme = Theme {
     background: rgb(255, 255, 255),
-    accent: rgb(22, 163, 74),
+    accent: GREEN,
+    on_accent: rgb(255, 255, 255),
     highlight: rgb(232, 247, 238),
     track: rgb(241, 241, 244),
     pill: rgb(255, 255, 255),
@@ -37,7 +43,8 @@ pub static LIGHT: Theme = Theme {
 
 pub static DARK: Theme = Theme {
     background: rgb(24, 24, 27),
-    accent: rgb(34, 197, 94),
+    accent: GREEN,
+    on_accent: rgb(255, 255, 255),
     highlight: rgb(29, 55, 42),
     track: rgb(39, 39, 42),
     pill: rgb(63, 63, 70),

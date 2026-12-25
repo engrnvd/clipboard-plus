@@ -19,8 +19,6 @@ import android.widget.TextView;
 
 /** Setting the keyboard up: three steps, ticked off as they are done. */
 public final class MainActivity extends Screen {
-    private static final int DONE = 0xff16a34a;
-
     private Palette palette;
     private Step turnOn, switchTo, pair;
 
@@ -81,10 +79,10 @@ public final class MainActivity extends Screen {
 
         void show(boolean finished) {
             badge.setText(finished ? "" : number);
-            badge.setBackground(rounded(finished ? DONE : palette.accent, 16));
+            badge.setBackground(rounded(palette.accent, 16));
             tick.setVisibility(finished ? View.VISIBLE : View.GONE);
             detail.setText(finished ? done : waiting);
-            detail.setTextColor(finished ? DONE : palette.muted);
+            detail.setTextColor(finished ? palette.accent : palette.muted);
         }
     }
 

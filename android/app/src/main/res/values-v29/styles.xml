@@ -1,5 +1,7 @@
 <resources>
     <style name="App" parent="android:Theme.DeviceDefault.DayNight">
+        <item name="android:colorAccent">@color/green</item>
+        <item name="android:colorControlActivated">@color/green</item>
         <!-- Dark icons on the light bars; Android 15 no longer draws behind them. -->
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:windowLightNavigationBar">true</item>

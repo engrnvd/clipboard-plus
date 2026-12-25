@@ -1206,21 +1206,16 @@ fn draw(app: &App, canvas: &mut Canvas, client: RECT) {
                 right: rect.right - s(3),
                 bottom: rect.bottom - s(3),
             };
-            canvas.fill(
-                RECT {
-                    top: pill.top + 1,
-                    bottom: pill.bottom + 1,
-                    ..pill
-                },
-                s(7),
-                theme.line,
-            );
-            canvas.fill(pill, s(7), theme.pill);
+            canvas.fill(pill, s(7), theme.accent);
         }
         canvas.text(
             label,
             rect,
-            if selected { theme.ink } else { theme.muted },
+            if selected {
+                theme.on_accent
+            } else {
+                theme.muted
+            },
             line | DT_CENTER,
         );
     }
