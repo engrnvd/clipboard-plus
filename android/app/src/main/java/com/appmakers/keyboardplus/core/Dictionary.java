@@ -50,7 +50,11 @@ public final class Dictionary {
         return new Dictionary(chars, Arrays.copyOf(start, size + 1), Arrays.copyOf(weight, size), size);
     }
 
-    private String word(int i) {
+    public int size() {
+        return size;
+    }
+
+    public String word(int i) {
         return new String(text, start[i], start[i + 1] - start[i]);
     }
 
@@ -73,10 +77,21 @@ public final class Dictionary {
         return low;
     }
 
+    /** The number of the word, or -1 if it is not listed. */
+    public int find(CharSequence word) {
+        int i = lowerBound(word);
+        return i < size && compare(i, word) == 0 ? i : -1;
+    }
+
+    /** How common the numbered word is, 1 to 255. */
+    public int weight(int i) {
+        return weight[i] & 0xff;
+    }
+
     /** How common the word is, 1 to 255, or 0 if it is not listed. */
     public int weight(CharSequence word) {
-        int i = lowerBound(word);
-        return i < size && compare(i, word) == 0 ? weight[i] & 0xff : 0;
+        int i = find(word);
+        return i < 0 ? 0 : weight(i);
     }
 
     private boolean hasPrefix(int i, String prefix) {
@@ -106,14 +121,17 @@ public final class Dictionary {
 
     /**
      * The likeliest word one typing slip away: a wrong, missing, extra or
-     * swapped letter. Null if there is none.
+     * swapped letter. Null if there is none. What was written before it only
+     * decides between words that are common enough on their own.
      */
-    public String correction(String typed, String alphabet) {
+    public String correction(String typed, String alphabet, NextWords.Context context) {
         if (typed.length() < 2 || typed.length() > 20) return null;
         // Lists built from real text include common typos, at low weights. Such
         // a word is only overruled by a far more common one.
         int own = weight(typed);
         if (own >= 100) return null;
+        // Rare words make poor guesses.
+        int least = own == 0 ? 110 : own + 90;
         String best = null;
         int bestScore = 0;
         StringBuilder edit = new StringBuilder(typed.length() + 1);
@@ -124,8 +142,8 @@ public final class Dictionary {
                 edit.append(typed);
                 edit.setCharAt(i, typed.charAt(i + 1));
                 edit.setCharAt(i + 1, typed.charAt(i));
-                int score = weight(edit) + 40;
-                if (score > 40 && score > bestScore) {
+                int score = score(edit, 40, least, context);
+                if (score > bestScore) {
                     best = edit.toString();
                     bestScore = score;
                 }
@@ -138,13 +156,13 @@ public final class Dictionary {
                     edit.append(typed, 0, i);
                     if (a >= 0) edit.append(alphabet.charAt(a));
                     edit.append(typed, insert == 1 ? i : i + 1, typed.length());
-                    int score = weight(edit);
-                    if (score == 0) continue;
-                    if (a >= 0 && insert == 1 && alphabet.charAt(a) == '\'') score += 80;
+                    int bonus = 0;
+                    if (a >= 0 && insert == 1 && alphabet.charAt(a) == '\'') bonus += 80;
                     // So is typing one letter of a double one.
                     if (a >= 0 && insert == 1 && i > 0 && alphabet.charAt(a) == typed.charAt(i - 1)) {
-                        score += 30;
+                        bonus += 30;
                     }
+                    int score = score(edit, bonus, least, context);
                     if (score > bestScore) {
                         best = edit.toString();
                         bestScore = score;
@@ -152,7 +170,12 @@ public final class Dictionary {
                 }
             }
         }
-        // Rare words make poor guesses.
-        return bestScore >= (own == 0 ? 110 : own + 90) ? best : null;
+        return best;
+    }
+
+    private int score(CharSequence edit, int bonus, int least, NextWords.Context context) {
+        int i = find(edit);
+        if (i < 0 || weight(i) + bonus < least) return 0;
+        return weight(i) + bonus + context.fit(i);
     }
 }

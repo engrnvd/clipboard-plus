@@ -38,7 +38,9 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 import com.appmakers.keyboardplus.core.Dictionary;
+import com.appmakers.keyboardplus.core.NextWords;
 import com.appmakers.keyboardplus.core.PinnedMatch;
+import com.appmakers.keyboardplus.core.Suggester;
 import com.appmakers.keyboardplus.core.TextRules;
 import com.appmakers.keyboardplus.core.UserWords;
 import java.io.File;
@@ -57,12 +59,10 @@ public final class KeyboardService extends InputMethodService implements Keyboar
     private Sync sync;
     private Palette palette;
     private Language language;
-    private Dictionary dictionary = Dictionary.EMPTY;
+    private Suggester suggester;
     private String dictionaryCode = "";
     /** The navigation bar height the system told the window about. */
     private int inset;
-    /** The dictionary's most used words, offered when there is nothing to go on. */
-    private List<String> common;
     private UserWords learned;
 
     private KeyboardView keys;
@@ -298,15 +298,15 @@ public final class KeyboardService extends InputMethodService implements Keyboar
     private void loadDictionary(String code) {
         if (code.equals(dictionaryCode)) return;
         dictionaryCode = code;
-        dictionary = Dictionary.EMPTY;
-        common = null;
+        suggester = new Suggester(Dictionary.EMPTY, NextWords.EMPTY, learned);
         new Thread(() -> {
-            try (InputStream in = getAssets().open("dict/" + code + ".txt")) {
-                Dictionary loaded = Dictionary.load(in);
+            try (InputStream in = getAssets().open("dict/" + code + ".txt");
+                    InputStream next = getAssets().open("next/" + code + ".bin")) {
+                Dictionary words = Dictionary.load(in);
+                Suggester loaded = new Suggester(words, NextWords.load(next, words.size()), learned);
                 main.post(() -> {
                     if (!code.equals(dictionaryCode)) return;
-                    dictionary = loaded;
-                    common = null;
+                    suggester = loaded;
                     suggest();
                 });
             } catch (IOException e) {
@@ -422,11 +422,9 @@ public final class KeyboardService extends InputMethodService implements Keyboar
         unshifted.clear();
         String emoji = null;
         if (predicting && !word.isEmpty()) {
-            String lower = word.toLowerCase();
-            for (String mine : learned.completions(word, 2)) add(found, TextRules.matchCase(mine, word));
-            String fixed = dictionary.correction(lower, language.alphabet());
-            if (fixed != null) add(found, TextRules.matchCase(fixed, word));
-            for (String next : dictionary.completions(lower, 4)) add(found, TextRules.matchCase(next, word));
+            for (String next : suggester.completions(word, TextRules.context(before), language.alphabet(), 4)) {
+                add(found, next);
+            }
             emoji = Emoji.search(this).exact(word);
             found.remove(word);
             if (pin != null) found.add(0, pin.entry);
@@ -437,11 +435,9 @@ public final class KeyboardService extends InputMethodService implements Keyboar
             return;
         }
         if (predicting) {
-            String previous = TextRules.previousWord(before);
-            for (String next : learned.next(previous, 3)) add(found, next);
-            if (common == null) common = dictionary.completions("", 3);
-            for (String word2 : common) add(found, TextRules.matchCase(word2, ""));
-            emoji = Emoji.search(this).exact(previous);
+            String[] context = TextRules.context(before);
+            for (String next : suggester.next(context, 3)) add(found, next);
+            if (context[1] != null) emoji = Emoji.search(this).exact(context[1]);
         }
         if (pin != null) found.add(0, pin.entry);
         offer(1, found.size() > 0 ? found.get(0) : null);
@@ -596,7 +592,7 @@ public final class KeyboardService extends InputMethodService implements Keyboar
         } else {
             input.deleteSurroundingText(word.length(), 0);
             input.commitText(chosen + " ", 1);
-            learned.learn(TextRules.previousWord(before), unshifted.getOrDefault(chosen, chosen));
+            suggester.learn(TextRules.context(before), unshifted.getOrDefault(chosen, chosen));
             autoSpaced = true;
         }
         input.endBatchEdit();
@@ -663,8 +659,9 @@ public final class KeyboardService extends InputMethodService implements Keyboar
         // Emoji names are neither corrected nor learned.
         if (word.isEmpty() || !predicting || emojiQuery(before) != null) return;
         String lower = word.toLowerCase();
-        if (Prefs.is(prefs, Prefs.AUTOCORRECT) && learned.completions(word, 1).indexOf(word) < 0) {
-            String fixed = lower.equals("i") ? "i" : dictionary.correction(lower, language.alphabet());
+        String[] context = TextRules.context(before);
+        if (Prefs.is(prefs, Prefs.AUTOCORRECT)) {
+            String fixed = lower.equals("i") ? "i" : suggester.correction(word, context, language.alphabet());
             if (fixed != null) {
                 String replacement = TextRules.matchCase(fixed, word);
                 if (!replacement.equals(word)) {
@@ -676,7 +673,7 @@ public final class KeyboardService extends InputMethodService implements Keyboar
                 }
             }
         }
-        learned.learn(TextRules.previousWord(before), word);
+        suggester.learn(context, word);
     }
 
     private void space(InputConnection input) {

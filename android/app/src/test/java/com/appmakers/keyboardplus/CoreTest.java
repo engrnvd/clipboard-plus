@@ -8,7 +8,9 @@ import static org.junit.Assert.assertTrue;
 import com.appmakers.keyboardplus.core.Deleted;
 import com.appmakers.keyboardplus.core.Dictionary;
 import com.appmakers.keyboardplus.core.EmojiSearch;
+import com.appmakers.keyboardplus.core.NextWords;
 import com.appmakers.keyboardplus.core.PinnedMatch;
+import com.appmakers.keyboardplus.core.Suggester;
 import com.appmakers.keyboardplus.core.TextRules;
 import com.appmakers.keyboardplus.core.UserWords;
 import com.appmakers.keyboardplus.sync.PairInfo;
@@ -26,6 +28,23 @@ public class CoreTest {
         }
     }
 
+    private static Suggester suggester(String code, UserWords learned) throws IOException {
+        Dictionary dictionary = load(code);
+        try (InputStream in = new FileInputStream("src/main/assets/next/" + code + ".bin")) {
+            return new Suggester(dictionary, NextWords.load(in, dictionary.size()), learned);
+        }
+    }
+
+    private static UserWords nothingLearned() throws IOException {
+        File file = File.createTempFile("learned", ".tsv");
+        file.delete();
+        return new UserWords(file);
+    }
+
+    private static String[] after(String before) {
+        return TextRules.context(before);
+    }
+
     @Test
     public void everyDictionaryIsSortedForSearching() throws IOException {
         for (Language language : Language.ALL) {
@@ -39,16 +58,75 @@ public class CoreTest {
         }
     }
 
+    private static String correct(String typed) throws IOException {
+        return suggester("en", nothingLearned()).correction(typed, after(""), Language.ALL[0].alphabet());
+    }
+
+    @Test
+    public void everyLanguageHasNextWords() throws IOException {
+        for (Language language : Language.ALL) {
+            Suggester suggester = suggester(language.code, nothingLearned());
+            assertEquals(language.code, 3, suggester.next(after(""), 3).size());
+            assertEquals(language.code, 3, suggester.next(new String[] {null, null}, 3).size());
+        }
+    }
+
+    @Test
+    public void readsTheContext() {
+        assertEquals("[are, you]", Arrays.toString(after("How are you ")));
+        assertEquals("[are, you]", Arrays.toString(after("How are you do")));
+        assertEquals("[, You]", Arrays.toString(after("Yes. You ")));
+        assertEquals("[null, ]", Arrays.toString(after("Well, ")));
+        assertEquals("[null, ]", Arrays.toString(after("")));
+        assertEquals("[null, ]", Arrays.toString(after("done\n")));
+        assertEquals("[null, null]", Arrays.toString(after("at 5 ")));
+        assertEquals("[null, more]", Arrays.toString(after("5 more ")));
+    }
+
+    @Test
+    public void suggestsByContext() throws IOException {
+        UserWords learned = nothingLearned();
+        Suggester english = suggester("en", learned);
+        String alphabet = Language.ALL[0].alphabet();
+        assertTrue(english.next(after("You "), 6).containsAll(Arrays.asList("know", "have", "are")));
+        assertEquals("doing", english.next(after("What are you "), 3).get(0));
+        assertTrue(english.next(after(""), 3).contains("I"));
+        assertEquals("are", english.completions("a", after("how a"), alphabet, 3).get(0));
+        assertEquals("Thank", english.completions("Than", after("Than"), alphabet, 3).get(0));
+        assertEquals("ہیں", suggester("ur", learned).next(after("آپ کیسے "), 3).get(0));
+        // Once is not yet a habit.
+        english.learn(after("you "), "the");
+        assertEquals("know", english.next(after("you "), 3).get(0));
+        for (int i = 0; i < 4; i++) english.learn(after("you "), "the");
+        assertEquals("the", english.next(after("you "), 3).get(0));
+    }
+
+    @Test
+    public void learnsHowSentencesStart() throws IOException {
+        UserWords learned = nothingLearned();
+        Suggester english = suggester("en", learned);
+        for (int i = 0; i < 9; i++) english.learn(after(""), "Hello");
+        assertEquals("hello", english.next(after("Bye. "), 3).get(0));
+        assertEquals(0, learned.count("Hello"));
+        // The capital is part of a name that is also written so elsewhere.
+        english.learn(after("dear "), "Rose");
+        english.learn(after(""), "Rose");
+        assertEquals(2, learned.count("Rose"));
+        // The user's own words are left alone.
+        english.learn(after("my "), "helo");
+        english.learn(after("my "), "helo");
+        assertNull(english.correction("helo", after(""), Language.ALL[0].alphabet()));
+    }
+
     @Test
     public void predictsAndCorrects() throws IOException {
         Dictionary english = load("en");
         assertEquals("the", english.completions("th", 30).stream().filter("the"::equals).findFirst().orElse(null));
-        String alphabet = Language.ALL[0].alphabet();
-        assertEquals("the", english.correction("teh", alphabet));
-        assertEquals("don't", english.correction("dont", alphabet));
-        assertNull(english.correction("the", alphabet));
-        assertEquals("hello", english.correction("helo", alphabet));
-        assertNull(english.correction("xqzvk", alphabet));
+        assertEquals("the", correct("teh"));
+        assertEquals("don't", correct("dont"));
+        assertNull(correct("the"));
+        assertEquals("hello", correct("helo"));
+        assertNull(correct("xqzvk"));
         assertNotNull(load("ur").completions("م", 3).get(0));
     }
 
@@ -100,7 +178,7 @@ public class CoreTest {
     @Test
     public void typingRules() {
         assertEquals("wor", TextRules.currentWord("hello wor"));
-        assertEquals("hello", TextRules.previousWord("hello wor"));
+        assertEquals("hello", TextRules.context("hello wor")[1]);
         assertEquals("क्या", TextRules.currentWord("अरे क्या"));
         assertTrue(TextRules.startsSentence(""));
         assertTrue(TextRules.startsSentence("Done. "));
@@ -145,16 +223,18 @@ public class CoreTest {
     public void learnsTheNextWord() throws IOException {
         File file = File.createTempFile("learned", ".tsv");
         UserWords words = new UserWords(file);
-        words.learn("good", "morning");
-        words.learn("good", "morning");
-        words.learn("good", "night");
+        words.learn(null, "good", "morning");
+        words.learn("a", "Good", "morning");
+        words.learn("", "good", "night");
         words.save();
         UserWords again = new UserWords(file);
-        assertEquals("morning", again.next("Good", 2).get(0));
-        assertEquals("morning", again.completions("mor", 2).get(0));
-        assertTrue(again.completions("nig", 2).isEmpty()); // only seen once
+        assertEquals(2, (int) again.after(null, "Good", "").get("morning"));
+        assertEquals("{morning=1}", again.after("a", "good", "").toString());
+        assertEquals("{night=1}", again.after("", "good", "n").toString());
+        assertEquals("{morning=2}", again.completions("Mor").toString());
+        assertTrue(again.completions("nig").isEmpty()); // only seen once
         again.clear();
-        assertTrue(again.completions("mor", 2).isEmpty());
+        assertTrue(again.completions("mor").isEmpty());
         again.save();
         assertTrue(!file.exists());
         file.delete();

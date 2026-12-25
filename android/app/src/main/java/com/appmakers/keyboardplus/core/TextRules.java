@@ -17,11 +17,31 @@ public final class TextRules {
         return before.subSequence(i, before.length()).toString();
     }
 
-    /** The word before the current one, in the same sentence, or "". */
-    public static String previousWord(CharSequence before) {
+    /**
+     * The two words before the current one, the nearer last. "" stands for the
+     * start of a clause, and null for anything that says nothing about the next
+     * word, such as a number.
+     */
+    public static String[] context(CharSequence before) {
+        String[] context = new String[2];
         int end = before.length() - currentWord(before).length();
-        while (end > 0 && before.charAt(end - 1) == ' ') end--;
-        return currentWord(before.subSequence(0, end));
+        for (int i = 1; i >= 0; i--) {
+            while (end > 0 && before.charAt(end - 1) == ' ') end--;
+            if (end == 0 || startsClause(before.charAt(end - 1))) {
+                context[i] = "";
+                break;
+            }
+            String word = currentWord(before.subSequence(0, end));
+            if (word.isEmpty()) break;
+            context[i] = word;
+            end -= word.length();
+        }
+        return context;
+    }
+
+    /** Matches what tools/make_next.py takes for the start of a clause. */
+    private static boolean startsClause(char c) {
+        return c == '\n' || isPunctuation(c) || "\u2026\"\u201C\u201D\u00AB\u00BB()[]\u00BF\u00A1\u061B".indexOf(c) >= 0;
     }
 
     /**

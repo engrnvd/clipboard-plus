@@ -9,19 +9,20 @@ import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
 import java.io.Writer;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 
 /**
- * Words and word pairs learned from the user's typing, for predicting the next
- * word. Stays on the device. The least recently used are forgotten first.
+ * Words, and the one or two words before them, learned from the user's typing.
+ * Stays on the device. The least recently used are forgotten first.
  */
 public final class UserWords {
-    private static final int LIMIT = 4000;
+    private static final int LIMIT = 6000;
+    /** Stands for the start of a clause in a key. */
+    private static final String START = "^";
     private final File file;
-    /** "word" or "previous word" to times seen. */
+    /** "word", "previous word" or "two before word" to times seen. */
     private final LinkedHashMap<String, Integer> counts = new LinkedHashMap<String, Integer>(256, 0.75f, true) {
         @Override
         protected boolean removeEldestEntry(Map.Entry<String, Integer> eldest) {
@@ -45,44 +46,52 @@ public final class UserWords {
         }
     }
 
-    private void count(String key) {
+    private void add(String key) {
         Integer seen = counts.get(key);
         counts.put(key, seen == null ? 1 : Math.min(seen + 1, 10000));
         dirty = true;
     }
 
-    public void learn(String previous, String word) {
+    private static String key(String before) {
+        return before.isEmpty() ? START : before.toLowerCase();
+    }
+
+    /** Learns a word and what came before it, in the terms of TextRules.context. */
+    public void learn(String first, String last, String word) {
         if (word.length() > 24) return;
-        count(word);
-        if (!previous.isEmpty()) count(previous.toLowerCase() + " " + word);
+        add(word);
+        if (last == null) return;
+        add(key(last) + " " + word);
+        if (first != null) add(key(first) + " " + key(last) + " " + word);
     }
 
-    /** The words most often typed after this one. */
-    public List<String> next(String previous, int limit) {
-        return best(previous.toLowerCase() + " ", limit, 1);
+    /** How often the word was typed, with these capitals. */
+    public int count(String word) {
+        Integer seen = counts.get(word);
+        return seen == null ? 0 : seen;
     }
 
-    /** Words typed at least twice that start with the prefix. */
-    public List<String> completions(String prefix, int limit) {
-        return best(prefix, limit, 2);
+    /** The words typed after the last word, or after both unless first is null, and how often. */
+    public Map<String, Integer> after(String first, String last, String prefix) {
+        return find((first == null ? "" : key(first) + " ") + key(last) + " ", prefix, 1);
     }
 
-    private List<String> best(String prefix, int limit, int atLeast) {
-        List<Map.Entry<String, Integer>> found = new ArrayList<>();
-        boolean pairs = prefix.indexOf(' ') >= 0;
+    /** Words typed at least twice that start with the prefix, whatever its capitals. */
+    public Map<String, Integer> completions(String prefix) {
+        return find("", prefix, 2);
+    }
+
+    private Map<String, Integer> find(String before, String prefix, int atLeast) {
+        Map<String, Integer> found = new HashMap<>();
+        int at = before.length();
         for (Map.Entry<String, Integer> entry : counts.entrySet()) {
             String key = entry.getKey();
-            if (key.startsWith(prefix) && entry.getValue() >= atLeast && (key.indexOf(' ') >= 0) == pairs) {
-                found.add(new java.util.AbstractMap.SimpleEntry<>(key, entry.getValue()));
+            if (entry.getValue() >= atLeast && key.startsWith(before)
+                    && key.regionMatches(true, at, prefix, 0, prefix.length()) && key.indexOf(' ', at) < 0) {
+                found.put(key.substring(at), entry.getValue());
             }
         }
-        found.sort((a, b) -> b.getValue() - a.getValue());
-        List<String> words = new ArrayList<>();
-        for (int i = 0; i < Math.min(limit, found.size()); i++) {
-            String key = found.get(i).getKey();
-            words.add(key.substring(key.indexOf(' ') + 1));
-        }
-        return words;
+        return found;
     }
 
     public void save() {

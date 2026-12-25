@@ -536,6 +536,7 @@ aiming	118
 aimlessly	93
 aims	105
 ain	179
+ain't	162
 aint	90
 air	171
 airborne	114
@@ -5975,6 +5976,7 @@ coughing	141
 coughs	135
 couid	115
 could	207
+could've	162
 coulda	103
 couldn	184
 couldn't	206
@@ -11723,6 +11725,7 @@ hades	110
 hadji	95
 hadley	100
 hadn	159
+hadn't	162
 hadrian	89
 hae	113
 haemorrhage	89
@@ -12065,6 +12068,8 @@ hazy	100
 hbo	98
 hd	91
 he	230
+he'd	162
+he'll	162
 he's	206
 head	186
 headache	137
@@ -12266,6 +12271,7 @@ herd	127
 herding	89
 herds	103
 here	222
+here's	162
 hereafter	109
 hereby	124
 hereditary	104
@@ -12737,6 +12743,7 @@ hovel	88
 hover	102
 hovering	107
 how	216
+how's	162
 howard	144
 howdy	127
 howe	104
@@ -13913,6 +13920,7 @@ issuing	99
 ist	104
 istanbul	117
 it	244
+it'll	162
 it's	206
 italian	148
 italians	118
@@ -15982,6 +15990,7 @@ lyrics	124
 léon	90
 m	159
 ma	173
+ma'am	162
 mabel	115
 mac	143
 macabre	93
@@ -17734,6 +17743,7 @@ mustangs	89
 mustard	122
 muster	105
 mustn	145
+mustn't	162
 musty	89
 mutant	125
 mutants	109
@@ -18435,6 +18445,7 @@ nyu	98
 nzt	88
 não	102
 o	170
+o'clock	162
 oaf	101
 oak	127
 oakland	105
@@ -23910,6 +23921,8 @@ shawn	136
 shay	110
 shayne	97
 she	220
+she'd	162
+she'll	162
 she's	206
 shea	106
 shears	96
@@ -24101,6 +24114,7 @@ shotguns	93
 shots	148
 shou	91
 should	202
+should've	162
 shoulda	109
 shoulder	145
 shoulders	136
@@ -26807,6 +26821,7 @@ thanksgiving	134
 thankyou	109
 thanos	90
 that	240
+that'll	162
 that's	206
 thatcher	112
 thatyou	92
@@ -26865,6 +26880,7 @@ theseus	90
 thesis	118
 theta	112
 they	222
+they'd	162
 they're	206
 they've	206
 thi	100
@@ -29103,6 +29119,7 @@ wayne	140
 ways	158
 wayward	102
 we	233
+we'd	162
 we'll	206
 we're	206
 we've	206
@@ -29213,6 +29230,7 @@ wept	107
 wer	94
 were	209
 weren	169
+weren't	162
 werert	89
 werewolf	122
 werewolves	107
@@ -29274,6 +29292,7 @@ when	211
 whence	99
 whenever	152
 where	209
+where's	162
 whereabouts	128
 whereas	125
 whereby	93
@@ -29344,6 +29363,8 @@ whittaker	95
 whiz	109
 whizzing	90
 who	213
+who'll	162
+who's	162
 whoa	176
 whoever	156
 whole	185
@@ -29660,6 +29681,7 @@ worthy	137
 wory	90
 wouid	97
 would	209
+would've	162
 woulda	98
 wouldn	187
 wouldn't	206
@@ -29871,6 +29893,7 @@ yoshiko	95
 yoshio	92
 yoshioka	93
 you	255
+you'd	162
 you'll	206
 you're	206
 you've	206

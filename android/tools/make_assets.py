@@ -23,7 +23,19 @@ LANGUAGES = ["en", "ur", "hi", "es", "ar", "fr", "bn", "pt", "ru", "id"]
 EXTRA = {
     "en": "don't can't won't isn't aren't wasn't didn't doesn't haven't hasn't couldn't wouldn't shouldn't "
     "i'm i've i'll i'd you're you've you'll we're we've we'll they're they've it's that's there's what's "
-    "he's she's let's".split()
+    "he's she's let's".split(),
+    "fr": "c'est j'ai".split(),
+}
+# The same, but less common.
+EXTRA_RARER = {
+    "en": "i'd you'd he'd she'd we'd they'd he'll she'll it'll that'll who's who'll here's how's where's weren't "
+    "hadn't mustn't ain't could've would've should've o'clock ma'am".split(),
+    "fr": "n'ai n'as n'es n'est n'a n'ont n'êtes n'avez n'avais n'avait n'était n'en n'y n'aime n'importe j'avais j'étais "
+    "j'aime j'aimerais j'aurais j'en j'y j'espère j'arrive j'adore t'ai t'as t'es t'en t'aime t'inquiète m'a m'as "
+    "m'en m'appelle m'avez l'ai l'as l'a l'avez l'air l'argent l'heure l'homme l'amour l'eau l'école l'autre l'hôpital "
+    "l'histoire l'aide l'intérieur l'un l'une l'on s'est s'il s'ils s'en s'appelle s'agit d'un d'une d'accord d'abord "
+    "d'ici d'autres d'autre d'être d'avoir d'aller d'où d'argent d'habitude qu'il qu'elle qu'on qu'ils qu'un qu'une "
+    "qu'est qu'à qu'en c'était jusqu'à quelqu'un".split(),
 }
 # Misspellings in the source that would stop autocorrect from fixing them.
 MISSPELT = {"en": set("dont cant isnt arent wasnt didnt doesnt havent hasnt couldnt wouldnt shouldnt im ive youre youve thats theyre theyve".split())}
@@ -60,9 +72,9 @@ def dictionary(language):
                 found.append((parts[0], int(parts[1])))
         if len(found) == LIMIT:
             break
-    extra = EXTRA.get(language, [])
-    common = found[100][1]
-    found = [f for f in found if f[0] not in extra] + [(w, common) for w in extra]
+    extra = {w: found[1000][1] for w in EXTRA_RARER.get(language, [])}
+    extra.update({w: found[100][1] for w in EXTRA.get(language, [])})
+    found = [f for f in found if f[0] not in extra] + list(extra.items())
     top = math.log(found[0][1] + 1)
     found.sort(key=lambda item: item[0].encode("utf-16-be"))
     out = "".join(f"{w}\t{max(1, round(255 * math.log(n + 1) / top))}\n" for w, n in found)
