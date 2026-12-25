@@ -592,7 +592,9 @@ public final class KeyboardService extends InputMethodService implements Keyboar
         } else {
             input.deleteSurroundingText(word.length(), 0);
             input.commitText(chosen + " ", 1);
-            suggester.learn(TextRules.context(before), unshifted.getOrDefault(chosen, chosen));
+            String plain = unshifted.getOrDefault(chosen, chosen);
+            if (word.isEmpty()) suggester.learnTapped(plain);
+            else suggester.learn(TextRules.context(before), plain);
             autoSpaced = true;
         }
         input.endBatchEdit();

@@ -21,6 +21,11 @@ public final class UserWords {
     private static final int LIMIT = 6000;
     /** Stands for the start of a clause in a key. */
     private static final String START = "^";
+    /**
+     * The file's first line. Files without it come from versions whose poor
+     * suggestions were learned when tapped, so only their single words are kept.
+     */
+    private static final String HEADER = "\t2";
     private final File file;
     /** "word", "previous word" or "two before word" to times seen. */
     private final LinkedHashMap<String, Integer> counts = new LinkedHashMap<String, Integer>(256, 0.75f, true) {
@@ -36,10 +41,12 @@ public final class UserWords {
         if (!file.exists()) return;
         try (BufferedReader reader = new BufferedReader(
                 new InputStreamReader(new FileInputStream(file), StandardCharsets.UTF_8))) {
-            String line;
-            while ((line = reader.readLine()) != null) {
+            String line = reader.readLine();
+            boolean current = HEADER.equals(line);
+            for (; line != null; line = reader.readLine()) {
                 int tab = line.indexOf('\t');
-                if (tab > 0) counts.put(line.substring(0, tab), Integer.parseInt(line.substring(tab + 1)));
+                if (tab <= 0 || (!current && line.lastIndexOf(' ', tab) >= 0)) continue;
+                counts.put(line.substring(0, tab), Integer.parseInt(line.substring(tab + 1)));
             }
         } catch (IOException | NumberFormatException ignored) {
             // Predictions start over; nothing else depends on this file.
@@ -97,6 +104,7 @@ public final class UserWords {
     public void save() {
         if (!dirty) return;
         try (Writer out = new OutputStreamWriter(new FileOutputStream(file), StandardCharsets.UTF_8)) {
+            out.write(HEADER + "\n");
             for (Map.Entry<String, Integer> entry : counts.entrySet()) {
                 out.write(entry.getKey() + "\t" + entry.getValue() + "\n");
             }

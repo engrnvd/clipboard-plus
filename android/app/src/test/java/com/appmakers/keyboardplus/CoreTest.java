@@ -102,6 +102,22 @@ public class CoreTest {
     }
 
     @Test
+    public void forgetsWhatPoorSuggestionsTaught() throws IOException {
+        File file = File.createTempFile("learned", ".tsv");
+        java.nio.file.Files.write(file.toPath(), "you\t50\nyou I\t9\nyou you\t9\nNaveed\t3\n".getBytes("UTF-8"));
+        UserWords learned = new UserWords(file);
+        file.delete();
+        assertEquals(3, learned.count("Naveed"));
+        Suggester english = suggester("en", learned);
+        assertEquals("[know, don't, have]", english.next(after("You "), 3).toString());
+        for (int i = 0; i < 20; i++) {
+            english.learnTapped("I");
+            english.learn(after("you "), "you");
+        }
+        assertEquals("[know, don't, have]", english.next(after("You "), 3).toString());
+    }
+
+    @Test
     public void learnsHowSentencesStart() throws IOException {
         UserWords learned = nothingLearned();
         Suggester english = suggester("en", learned);

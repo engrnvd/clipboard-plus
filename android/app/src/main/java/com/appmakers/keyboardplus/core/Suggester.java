@@ -11,7 +11,7 @@ import java.util.Map;
  */
 public final class Suggester {
     /** How many times' use the app's own counts are worth. */
-    private static final double TRUST = 12;
+    private static final double TRUST = 20;
     private final Dictionary dictionary;
     private final NextWords nextWords;
     private final UserWords learned;
@@ -85,6 +85,8 @@ public final class Suggester {
             ranking.scores.put(dictionary.word(word), after.probability(word, dictionary.weight(word)));
         }
         addHabits(ranking, context, "");
+        // Hardly ever meant, even if it was once typed.
+        if (context[1] != null) ranking.scores.remove(context[1].toLowerCase());
         List<String> best = ranking.best(limit);
         if (common == null) common = dictionary.completions("", 8);
         for (String word : common) {
@@ -131,6 +133,14 @@ public final class Suggester {
     public String correction(String typed, String[] context, String alphabet) {
         if (learned.count(typed) > 1) return null;
         return dictionary.correction(typed.toLowerCase(), alphabet, after(context));
+    }
+
+    /**
+     * Learns that a suggested next word was tapped, but not what it followed. It
+     * was already on offer there, and would otherwise keep itself on offer.
+     */
+    public void learnTapped(String word) {
+        learn(new String[2], word);
     }
 
     public void learn(String[] context, String word) {
