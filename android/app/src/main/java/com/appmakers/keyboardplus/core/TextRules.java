@@ -68,6 +68,13 @@ public final class TextRules {
         return n >= 2 && before.charAt(n - 1) == ' ' && Character.isLetterOrDigit(before.charAt(n - 2));
     }
 
+    /** Gives a suggestion the capitals the shift key asks for; without shift it is left alone. */
+    public static String applyShift(String word, boolean shift, boolean capsLock) {
+        if (capsLock) return word.toUpperCase();
+        if (!shift || word.isEmpty()) return word;
+        return Character.toUpperCase(word.charAt(0)) + word.substring(1);
+    }
+
     /** Gives a dictionary word the capitals of what was typed. */
     public static String matchCase(String word, String typed) {
         if (word.equals("i") || word.startsWith("i'")) return "I" + word.substring(1);

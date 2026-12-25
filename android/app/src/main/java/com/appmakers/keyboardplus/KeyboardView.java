@@ -24,6 +24,8 @@ final class KeyboardView extends View {
     interface Listener {
         void onText(String text);
         void onKey(int code);
+        /** Holding shift has locked capitals. */
+        void onCapsLock();
         /** Cursor movement by dragging on the space bar. */
         void onCursor(int steps);
         void onSwitchLanguage(int direction);
@@ -438,6 +440,7 @@ final class KeyboardView extends View {
         if (pressed.code == SHIFT) {
             handled = true;
             setShift(true, true);
+            listener.onCapsLock();
         } else if (pressed.code == SPACE && Prefs.is(prefs, Prefs.CURSOR_CONTROL)) {
             dragging = true;
             performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);

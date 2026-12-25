@@ -110,6 +110,9 @@ public class CoreTest {
         assertEquals("Hello", TextRules.matchCase("hello", "He"));
         assertEquals("HELLO", TextRules.matchCase("hello", "HE"));
         assertEquals("I'm", TextRules.matchCase("i'm", "i"));
+        assertEquals("hello", TextRules.applyShift("hello", false, false));
+        assertEquals("Hello", TextRules.applyShift("hello", true, false));
+        assertEquals("HELLO", TextRules.applyShift("Hello", true, true));
     }
 
     private static String pin(String before) {

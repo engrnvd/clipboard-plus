@@ -45,7 +45,9 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 public final class KeyboardService extends InputMethodService implements KeyboardView.Listener, Panels.Listener {
     private static final String CLIPBOARD = "clipboard", EMOJI = "emoji";
@@ -81,6 +83,8 @@ public final class KeyboardService extends InputMethodService implements Keyboar
 
     /** What tapping each suggestion inserts, or null. */
     private final String[] offered = new String[3];
+    /** Suggestions to how they read without shift, so that shift does not change what is learned. */
+    private final Map<String, String> unshifted = new HashMap<>();
     /** The pinned entry in the middle suggestion, or null. */
     private String offeredPin;
     private boolean password;
@@ -415,6 +419,7 @@ public final class KeyboardService extends InputMethodService implements Keyboar
         showPin(pin == null ? null : pin.entry);
         String word = TextRules.currentWord(before);
         List<String> found = new ArrayList<>();
+        unshifted.clear();
         String emoji = null;
         if (predicting && !word.isEmpty()) {
             String lower = word.toLowerCase();
@@ -523,8 +528,11 @@ public final class KeyboardService extends InputMethodService implements Keyboar
         show(EMOJI);
     }
 
-    private static void add(List<String> list, String word) {
-        if (!list.contains(word)) list.add(word);
+    private void add(List<String> list, String word) {
+        String shown = TextRules.applyShift(word, keys.isShifted(), keys.isCapsLock());
+        if (list.contains(shown)) return;
+        list.add(shown);
+        unshifted.put(shown, word);
     }
 
     private void offer(int at, String word) {
@@ -588,7 +596,7 @@ public final class KeyboardService extends InputMethodService implements Keyboar
         } else {
             input.deleteSurroundingText(word.length(), 0);
             input.commitText(chosen + " ", 1);
-            learned.learn(TextRules.previousWord(before), chosen);
+            learned.learn(TextRules.previousWord(before), unshifted.getOrDefault(chosen, chosen));
             autoSpaced = true;
         }
         input.endBatchEdit();
@@ -726,6 +734,7 @@ public final class KeyboardService extends InputMethodService implements Keyboar
                 else if (now - lastShift < ViewConfiguration.getDoubleTapTimeout()) keys.setShift(true, true);
                 else keys.setShift(!keys.isShifted(), false);
                 lastShift = now;
+                suggest();
                 break;
             case KeyboardView.SYMBOLS: keys.showPage(1); break;
             case KeyboardView.MORE_SYMBOLS: keys.showPage(keys.page() == 1 ? 2 : 1); break;
@@ -784,6 +793,11 @@ public final class KeyboardService extends InputMethodService implements Keyboar
         CharSequence edge = key == KeyEvent.KEYCODE_DPAD_LEFT ? input.getTextBeforeCursor(1, 0)
                 : key == KeyEvent.KEYCODE_DPAD_RIGHT ? input.getTextAfterCursor(1, 0) : " ";
         if (edge != null && edge.length() > 0) sendDownUpKeyEvents(key);
+    }
+
+    @Override
+    public void onCapsLock() {
+        suggest();
     }
 
     @Override
