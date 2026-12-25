@@ -5,6 +5,7 @@ import android.content.SharedPreferences;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
 import android.graphics.RectF;
 import android.os.Handler;
@@ -148,8 +149,8 @@ final class KeyboardView extends View {
         else symbols(height);
 
         Row bottom = new Row(height);
-        bottom.add(page == 0 ? SYMBOLS : LETTERS, page == 0 ? "123" : "ABC", 1.3f);
-        bottom.add(EMOJI, "", 1);
+        bottom.add(page == 0 ? SYMBOLS : LETTERS, page == 0 ? "123" : "ABC", 1.15f);
+        bottom.add(EMOJI, "", 1.15f);
         bottom.add(TEXT, language.comma, 1);
         bottom.add(SPACE, spaceLabel, 4.3f);
         Key period = bottom.add(TEXT, language.period, 1);
@@ -354,10 +355,14 @@ final class KeyboardView extends View {
     private void drawEmojiIcon(Canvas canvas, float x, float y) {
         Drawable icon = getContext().getDrawable(R.drawable.ic_emoji);
         int size = (int) dp(22);
-        float colon = paint.measureText(":"), gap = dp(1);
-        float left = x - (colon + gap + size) / 2;
-        drawCentered(canvas, ":", left + colon / 2, y);
-        int start = (int) (left + colon + gap), top = (int) y - size / 2;
+        // Centres what is seen: the colon's dots and the face, which fills 20 of the icon's 24 units.
+        Rect dots = new Rect();
+        paint.getTextBounds(":", 0, 1, dots);
+        float margin = size / 12f, face = size - 2 * margin, gap = dp(4);
+        float left = x - (dots.width() + gap + face) / 2;
+        // The paint centres text on its advance width, so allow for that.
+        canvas.drawText(":", left - dots.left + paint.measureText(":") / 2, y - dots.exactCenterY(), paint);
+        int start = Math.round(left + dots.width() + gap - margin), top = Math.round(y - size / 2f);
         icon.setTint(palette.ink);
         icon.setBounds(start, top, start + size, top + size);
         icon.draw(canvas);
