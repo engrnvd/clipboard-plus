@@ -33,6 +33,7 @@ final class KeyboardView extends View {
         final int code;
         final String label;
         String hint;
+        /** What holding the key offers, the one to insert by default first. */
         String alternates = "";
         final float weight;
         final RectF area = new RectF();
@@ -84,6 +85,8 @@ final class KeyboardView extends View {
     /** Alternatives shown above a held key. */
     private String[] popup;
     private int popupChoice;
+    /** Whether the finger has moved to choose, not just wobbled. */
+    private boolean choosing;
     private final RectF popupArea = new RectF();
 
     KeyboardView(Context context, Listener listener) {
@@ -200,7 +203,8 @@ final class KeyboardView extends View {
                 }
                 if (i < HINTS[r].length()) {
                     String symbol = String.valueOf(HINTS[r].charAt(i));
-                    key.alternates = key.alternates + symbol;
+                    // The symbol printed on the key is what holding it gives.
+                    key.alternates = symbol + key.alternates;
                     if (hints) key.hint = symbol;
                 }
             }
@@ -372,7 +376,7 @@ final class KeyboardView extends View {
         if (pressed == null) return;
         boolean preview = popup == null;
         if (preview && (pressed.code != TEXT || !Prefs.is(prefs, Prefs.POPUPS))) return;
-        if (preview) place(1);
+        if (preview) place(1, 0);
         paint.setColor(palette.pressed);
         canvas.drawRoundRect(popupArea, dp(9), dp(9), paint);
         String[] shown = preview ? new String[] {pressed.label} : popup;
@@ -390,11 +394,11 @@ final class KeyboardView extends View {
         }
     }
 
-    /** Puts the pop-up above the held key, or over it on the top row. */
-    private void place(int cells) {
+    /** Puts the given cell of the pop-up above the held key, or over it on the top row. */
+    private void place(int cells, int above) {
         float width = Math.min(Math.max(pressed.area.width(), dp(40)), (float) getWidth() / cells);
         float total = width * cells;
-        float left = Math.max(0, Math.min(pressed.area.centerX() - total / 2, getWidth() - total));
+        float left = Math.max(0, Math.min(pressed.area.centerX() - width * (above + 0.5f), getWidth() - total));
         float top = Math.max(0, pressed.area.top - dp(52));
         popupArea.set(left, top, left + total, top + dp(52));
     }
@@ -441,7 +445,16 @@ final class KeyboardView extends View {
             popup = pressed.alternates.codePoints().mapToObj(c -> new String(Character.toChars(c)))
                     .toArray(String[]::new);
             popupChoice = 0;
-            place(popup.length);
+            choosing = false;
+            if (pressed.area.centerX() > getWidth() / 2f) {
+                // The pop-up opens to the left here, so the default goes last to stay above the finger.
+                popupChoice = popup.length - 1;
+                String first = popup[0];
+                System.arraycopy(popup, 1, popup, 0, popupChoice);
+                popup[popupChoice] = first;
+            }
+            place(popup.length, popupChoice);
+            downX = lastX;
             performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
             invalidate();
         }
@@ -488,6 +501,8 @@ final class KeyboardView extends View {
     private void move(float x) {
         if (pressed == null) return;
         if (popup != null) {
+            if (!choosing && Math.abs(x - downX) < dp(12)) return;
+            choosing = true;
             float cell = popupArea.width() / popup.length;
             popupChoice = Math.max(0, Math.min(popup.length - 1, (int) ((x - popupArea.left) / cell)));
             invalidate();
@@ -501,6 +516,8 @@ final class KeyboardView extends View {
             handled = true;
             handler.removeCallbacks(longPress);
             listener.onSwitchLanguage(x > downX ? 1 : -1);
+        } else {
+            lastX = x;
         }
     }
 

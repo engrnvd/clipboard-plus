@@ -19,6 +19,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.text.InputType;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
@@ -37,6 +38,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 import com.appmakers.keyboardplus.core.Dictionary;
+import com.appmakers.keyboardplus.core.PinnedMatch;
 import com.appmakers.keyboardplus.core.TextRules;
 import com.appmakers.keyboardplus.core.UserWords;
 import java.io.File;
@@ -79,6 +81,9 @@ public final class KeyboardService extends InputMethodService implements Keyboar
 
     /** What tapping each suggestion inserts, or null. */
     private final String[] offered = new String[3];
+    /** The pinned entry in the middle suggestion, or null. */
+    private String offeredPin;
+    private boolean password;
     /** False in password fields and the like. */
     private boolean predicting;
     private boolean plainText;
@@ -152,6 +157,7 @@ public final class KeyboardService extends InputMethodService implements Keyboar
         emojiScroll.addView(emojiRow, ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT);
         emojiScroll.setVisibility(View.GONE);
         rowShown.clear();
+        offeredPin = null;
         search = null;
         FrameLayout middle = new FrameLayout(this);
         middle.addView(strip, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
@@ -315,7 +321,7 @@ public final class KeyboardService extends InputMethodService implements Keyboar
         configure();
         int type = info.inputType & InputType.TYPE_MASK_CLASS;
         int variation = info.inputType & InputType.TYPE_MASK_VARIATION;
-        boolean password = variation == InputType.TYPE_TEXT_VARIATION_PASSWORD
+        password = variation == InputType.TYPE_TEXT_VARIATION_PASSWORD
                 || variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
                 || variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD
                 || (type == InputType.TYPE_CLASS_NUMBER && variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD);
@@ -379,7 +385,7 @@ public final class KeyboardService extends InputMethodService implements Keyboar
 
     private String before() {
         InputConnection input = getCurrentInputConnection();
-        CharSequence text = input == null ? null : input.getTextBeforeCursor(64, 0);
+        CharSequence text = input == null ? null : input.getTextBeforeCursor(PinnedMatch.WINDOW, 0);
         return text == null ? "" : text.toString();
     }
 
@@ -405,6 +411,8 @@ public final class KeyboardService extends InputMethodService implements Keyboar
         }
         colonKey = false;
         hideEmoji();
+        PinnedMatch pin = pinned(before);
+        showPin(pin == null ? null : pin.entry);
         String word = TextRules.currentWord(before);
         List<String> found = new ArrayList<>();
         String emoji = null;
@@ -416,6 +424,7 @@ public final class KeyboardService extends InputMethodService implements Keyboar
             for (String next : dictionary.completions(lower, 4)) add(found, TextRules.matchCase(next, word));
             emoji = Emoji.search(this).exact(word);
             found.remove(word);
+            if (pin != null) found.add(0, pin.entry);
             // Left: what was typed. Middle: the best guess. Right: another.
             offer(0, word);
             offer(1, found.isEmpty() ? null : found.get(0));
@@ -429,6 +438,7 @@ public final class KeyboardService extends InputMethodService implements Keyboar
             for (String word2 : common) add(found, TextRules.matchCase(word2, ""));
             emoji = Emoji.search(this).exact(previous);
         }
+        if (pin != null) found.add(0, pin.entry);
         offer(1, found.size() > 0 ? found.get(0) : null);
         offer(0, found.size() > 1 ? found.get(1) : null);
         offer(2, emoji != null ? emoji : found.size() > 2 ? found.get(2) : null);
@@ -519,7 +529,38 @@ public final class KeyboardService extends InputMethodService implements Keyboar
 
     private void offer(int at, String word) {
         offered[at] = word;
-        suggestions[at].setText(word == null ? "" : word);
+        String shown = word == null ? "" : word;
+        if (at == 1 && offeredPin != null) {
+            // Enough to fill the space; the rest would only slow the layout.
+            shown = shown.substring(0, Math.min(shown.length(), 200)).trim().replaceAll("\\s+", " ");
+            suggestions[at].setTextSize(shown.length() > 16 ? 13 : 18);
+        }
+        suggestions[at].setText(shown);
+    }
+
+    /** The pinned entry being typed, never in a password field. */
+    private PinnedMatch pinned(String before) {
+        if (password || before.isEmpty()) return null;
+        List<String> entries = new ArrayList<>();
+        for (ClipStore.Item item : ClipStore.get(this).items) {
+            if (item.pinned && item.image == null) entries.add(item.text);
+        }
+        return PinnedMatch.find(before, entries);
+    }
+
+    /** Gives the middle suggestion more room, on two lines, while it is a pinned entry. */
+    private void showPin(String entry) {
+        boolean was = offeredPin != null, is = entry != null;
+        offeredPin = entry;
+        if (was == is) return;
+        TextView middle = suggestions[1];
+        middle.setSingleLine(!is);
+        if (is) middle.setMaxLines(2);
+        else middle.setTextSize(18);
+        middle.setEllipsize(is ? TextUtils.TruncateAt.END : null);
+        LinearLayout.LayoutParams size = (LinearLayout.LayoutParams) middle.getLayoutParams();
+        size.weight = is ? 3 : 1;
+        middle.setLayoutParams(size);
     }
 
     private void choose(int at) {
@@ -527,6 +568,18 @@ public final class KeyboardService extends InputMethodService implements Keyboar
         String chosen = offered[at];
         if (input == null || chosen == null) return;
         String before = before();
+        if (at == 1 && offeredPin != null) {
+            PinnedMatch pin = pinned(before);
+            // The text may have changed since it was offered.
+            if (pin == null || !pin.entry.equals(offeredPin)) return;
+            input.beginBatchEdit();
+            input.deleteSurroundingText(pin.typed, 0);
+            input.commitText(pin.entry, 1);
+            input.endBatchEdit();
+            typedWord = correctedWord = null;
+            autoSpaced = false;
+            return;
+        }
         String word = TextRules.currentWord(before);
         boolean isEmoji = !TextRules.isWordChar(chosen.codePointAt(0));
         input.beginBatchEdit();

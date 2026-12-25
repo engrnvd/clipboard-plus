@@ -8,6 +8,7 @@ import static org.junit.Assert.assertTrue;
 import com.appmakers.keyboardplus.core.Deleted;
 import com.appmakers.keyboardplus.core.Dictionary;
 import com.appmakers.keyboardplus.core.EmojiSearch;
+import com.appmakers.keyboardplus.core.PinnedMatch;
 import com.appmakers.keyboardplus.core.TextRules;
 import com.appmakers.keyboardplus.core.UserWords;
 import com.appmakers.keyboardplus.sync.PairInfo;
@@ -15,6 +16,7 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.Arrays;
 import org.junit.Test;
 
 public class CoreTest {
@@ -108,6 +110,32 @@ public class CoreTest {
         assertEquals("Hello", TextRules.matchCase("hello", "He"));
         assertEquals("HELLO", TextRules.matchCase("hello", "HE"));
         assertEquals("I'm", TextRules.matchCase("i'm", "i"));
+    }
+
+    private static String pin(String before) {
+        PinnedMatch match = PinnedMatch.find(before,
+                Arrays.asList("12 Main Street, Springfield", "me@example.com", "Main office"));
+        return match == null ? null : match.typed + " " + match.entry;
+    }
+
+    @Test
+    public void findsThePinnedEntryBeingTyped() {
+        assertEquals("2 me@example.com", pin("write to me"));
+        assertEquals("5 me@example.com", pin("(ME@ex"));
+        assertEquals("4 Main office", pin("main")); // the start of an entry comes first
+        assertEquals("8 12 Main Street, Springfield", pin("at Main Str"));
+        assertEquals("5 Main office", pin("Main "));
+        assertEquals("6 12 Main Street, Springfield", pin("spring"));
+        assertNull(pin("m"));
+        assertNull(pin("street "));
+        assertNull(pin("pringfield")); // not the start of a word
+        assertNull(pin("Main office")); // already there
+        StringBuilder text = new StringBuilder();
+        for (int i = 0; i < 40; i++) text.append("word").append(i).append(' ');
+        String entry = text + "end";
+        String before = entry.substring(entry.length() - PinnedMatch.WINDOW);
+        assertNull(PinnedMatch.find(before, Arrays.asList(entry)));
+        assertNull(PinnedMatch.find("", Arrays.asList("")));
     }
 
     @Test
