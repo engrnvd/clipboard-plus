@@ -159,8 +159,9 @@ final class KeyboardView extends View {
         bottom.add(TEXT, language.comma, 1);
         bottom.add(SPACE, spaceLabel, 4.3f);
         Key period = bottom.add(TEXT, language.period, 1);
-        period.alternates = language.code.equals("ur") ? "؟!-،؛:" : ",?!;:'\"";
-        period.hint = language.code.equals("ur") ? "؟!-" : ",!?";
+        // The pop-up opens to the left with the first of these moved to the end, so "!" ends up beside "?".
+        period.alternates = language.code.equals("ur") ? "؟-؛:!" : "?;:'\"!";
+        period.hint = language.code.equals("ur") ? "؟!-" : "!?";
         bottom.add(ENTER, enterLabel, 1.6f);
         rows.add(bottom);
 
