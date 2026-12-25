@@ -7,7 +7,6 @@ import android.content.SharedPreferences;
 public final class Prefs {
     public static final String AUTOCORRECT = "autocorrect";
     public static final String UNDO_AUTOCORRECT = "undo_autocorrect";
-    public static final String QUICK_PREDICTION = "quick_prediction";
     public static final String QUICK_PERIOD = "quick_period";
     public static final String AUTO_CAPITALIZE = "auto_capitalize";
     public static final String AUTO_SPACE = "auto_space";
@@ -20,8 +19,6 @@ public final class Prefs {
     public static final String POPUPS = "key_popups";
     public static final String LARGE_TEXT = "large_text";
     public static final String LONG_PRESS = "long_press_ms";
-    public static final String EMOJI_PREDICTIONS = "emoji_predictions";
-    public static final String EMOJI_KEY = "emoji_key";
     public static final String LANGUAGES = "languages";
     public static final String LANGUAGE = "language";
     public static final String RECENT_EMOJI = "recent_emoji";
@@ -34,8 +31,7 @@ public final class Prefs {
     }
 
     public static boolean is(SharedPreferences p, String key) {
-        boolean off = key.equals(AUTOCORRECT) || key.equals(QUICK_PREDICTION);
-        return p.getBoolean(key, !off);
+        return p.getBoolean(key, !key.equals(AUTOCORRECT));
     }
 
     public static int number(SharedPreferences p, String key) {

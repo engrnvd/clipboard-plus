@@ -149,9 +149,9 @@ final class KeyboardView extends View {
 
         Row bottom = new Row(height);
         bottom.add(page == 0 ? SYMBOLS : LETTERS, page == 0 ? "123" : "ABC", 1.3f);
-        if (Prefs.is(prefs, Prefs.EMOJI_KEY)) bottom.add(EMOJI, "", 1);
+        bottom.add(EMOJI, "", 1);
         bottom.add(TEXT, language.comma, 1);
-        bottom.add(SPACE, spaceLabel, Prefs.is(prefs, Prefs.EMOJI_KEY) ? 4.3f : 5.3f);
+        bottom.add(SPACE, spaceLabel, 4.3f);
         Key period = bottom.add(TEXT, language.period, 1);
         period.alternates = language.code.equals("ur") ? "؟!-،؛:" : ",?!;:'\"";
         period.hint = language.code.equals("ur") ? "؟!-" : ",!?";

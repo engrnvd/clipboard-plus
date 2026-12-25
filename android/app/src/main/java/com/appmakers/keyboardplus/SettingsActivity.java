@@ -15,8 +15,6 @@ import android.widget.SeekBar;
 import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
-import com.appmakers.keyboardplus.core.UserWords;
-import java.io.File;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.ArrayList;
@@ -38,7 +36,6 @@ public final class SettingsActivity extends Screen {
             setTitle("Keyboard Plus settings");
             entry(column, R.drawable.ic_language, "Languages");
             entry(column, R.drawable.ic_typing, "Typing");
-            entry(column, R.drawable.ic_emoji, "Emoji");
             entry(column, R.drawable.ic_keyboard, "Layout & keys");
             return;
         }
@@ -46,7 +43,6 @@ public final class SettingsActivity extends Screen {
         switch (page) {
             case "Languages": languages(column); break;
             case "Typing": typing(column); break;
-            case "Emoji": emoji(column); break;
             default: layout(column); break;
         }
     }
@@ -122,28 +118,19 @@ public final class SettingsActivity extends Screen {
                 "Fix a misspelt word when you finish it");
         Switch undo = toggle(column, Prefs.UNDO_AUTOCORRECT, "Undo autocorrect on backspace",
                 "Backspacing after an autocorrection returns the original text");
-        Switch quick = toggle(column, Prefs.QUICK_PREDICTION, "Quick prediction insert",
-                "The space bar inserts the middle prediction, even before you start the next word");
         enable(undo, correct.isChecked());
-        enable(quick, correct.isChecked());
         correct.setOnCheckedChangeListener((view, on) -> {
             prefs.edit().putBoolean(Prefs.AUTOCORRECT, on).apply();
             enable(undo, on);
-            enable(quick, on);
         });
         toggle(column, Prefs.QUICK_PERIOD, "Quick period", "Double tapping the space bar inserts a period");
         toggle(column, Prefs.AUTO_CAPITALIZE, "Auto capitalize", "Capitalize after punctuation");
         toggle(column, Prefs.AUTO_SPACE, "Auto space", "Insert spaces with punctuation");
         toggle(column, Prefs.CURSOR_CONTROL, "Cursor control", "Hold the space bar and drag to move the cursor");
         button(column, "Forget learned words", v -> {
-            new UserWords(new File(getFilesDir(), "learned.tsv")).clear();
-            Toast.makeText(this, "Forgotten after the keyboard restarts", Toast.LENGTH_SHORT).show();
+            KeyboardService.learnedWords(this).clear();
+            Toast.makeText(this, "Learned words forgotten", Toast.LENGTH_SHORT).show();
         });
-    }
-
-    private void emoji(LinearLayout column) {
-        toggle(column, Prefs.EMOJI_PREDICTIONS, "Emoji predictions", "Suggest emoji on the prediction bar");
-        toggle(column, Prefs.EMOJI_KEY, "Dedicated emoji key", "A key that types : and lists emoji to pick from");
     }
 
     private void slider(LinearLayout column, String key, String title, int from, int to, IntFunction<String> show) {

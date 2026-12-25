@@ -122,6 +122,10 @@ public class CoreTest {
         assertEquals("morning", again.next("Good", 2).get(0));
         assertEquals("morning", again.completions("mor", 2).get(0));
         assertTrue(again.completions("nig", 2).isEmpty()); // only seen once
+        again.clear();
+        assertTrue(again.completions("mor", 2).isEmpty());
+        again.save();
+        assertTrue(!file.exists());
         file.delete();
     }
 

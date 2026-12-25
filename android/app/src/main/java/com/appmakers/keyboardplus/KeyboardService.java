@@ -3,6 +3,7 @@ package com.appmakers.keyboardplus;
 import android.content.ClipData;
 import android.content.ClipDescription;
 import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
@@ -88,11 +89,19 @@ public final class KeyboardService extends InputMethodService implements Keyboar
     /** The word before and after the last autocorrection, while it can be undone. */
     private String typedWord, correctedWord;
 
+    private static UserWords sharedWords;
+
+    /** One copy for the keyboard and the settings, or forgetting would be undone. Use on the main thread. */
+    static UserWords learnedWords(Context context) {
+        if (sharedWords == null) sharedWords = new UserWords(new File(context.getFilesDir(), "learned.tsv"));
+        return sharedWords;
+    }
+
     @Override
     public void onCreate() {
         super.onCreate();
         prefs = Prefs.get(this);
-        learned = new UserWords(new File(getFilesDir(), "learned.tsv"));
+        learned = learnedWords(this);
         sync = Sync.get(this);
     }
 
@@ -405,7 +414,7 @@ public final class KeyboardService extends InputMethodService implements Keyboar
             String fixed = dictionary.correction(lower, language.alphabet());
             if (fixed != null) add(found, TextRules.matchCase(fixed, word));
             for (String next : dictionary.completions(lower, 4)) add(found, TextRules.matchCase(next, word));
-            if (Prefs.is(prefs, Prefs.EMOJI_PREDICTIONS)) emoji = Emoji.search(this).exact(word);
+            emoji = Emoji.search(this).exact(word);
             found.remove(word);
             // Left: what was typed. Middle: the best guess. Right: another.
             offer(0, word);
@@ -418,7 +427,7 @@ public final class KeyboardService extends InputMethodService implements Keyboar
             for (String next : learned.next(previous, 3)) add(found, next);
             if (common == null) common = dictionary.completions("", 3);
             for (String word2 : common) add(found, TextRules.matchCase(word2, ""));
-            if (Prefs.is(prefs, Prefs.EMOJI_PREDICTIONS)) emoji = Emoji.search(this).exact(previous);
+            emoji = Emoji.search(this).exact(previous);
         }
         offer(1, found.size() > 0 ? found.get(0) : null);
         offer(0, found.size() > 1 ? found.get(1) : null);
@@ -621,9 +630,6 @@ public final class KeyboardService extends InputMethodService implements Keyboar
                 && TextRules.canEndSentence(before)) {
             input.deleteSurroundingText(1, 0);
             input.commitText(language.period + " ", 1);
-        } else if (Prefs.is(prefs, Prefs.AUTOCORRECT) && Prefs.is(prefs, Prefs.QUICK_PREDICTION)
-                && TextRules.currentWord(before).isEmpty() && before.endsWith(" ") && offered[1] != null) {
-            input.commitText(offered[1] + " ", 1);
         } else {
             finishWord(input);
             input.commitText(" ", 1);
